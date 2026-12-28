@@ -53,7 +53,10 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
           </span>
           <span className="ledger-name">Metro</span>
           <span className="ledger-count">{counts.metro}</span>
-          <span className="ledger-meta">Timetable</span>
+          <span className="ledger-meta">
+            <span className="meta-desktop">Timetable</span>
+            <span className="meta-phone">timetable</span>
+          </span>
         </button>
 
         <button
@@ -77,11 +80,14 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
                 : counts.busMoving.toLocaleString('en-IN')}
           </span>
           <span className="ledger-meta">
-            {busFeedDown
-              ? 'Offline'
-              : busFeedAgeSec !== null && busFeedAgeSec !== undefined
-                ? `Moving · ${Math.max(0, Math.round(busFeedAgeSec / 60))}m`
-                : 'Moving'}
+            <span className="meta-desktop">
+              {busFeedDown
+                ? 'Offline'
+                : busFeedAgeSec !== null && busFeedAgeSec !== undefined
+                  ? `Live · ${Math.max(0, Math.round(busFeedAgeSec / 60))}m`
+                  : 'Live'}
+            </span>
+            <span className="meta-phone">{busFeedDown ? 'offline' : 'live'}</span>
           </span>
         </button>
 
@@ -94,7 +100,10 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
           <span className="swatch swatch-mmts" aria-hidden="true" />
           <span className="ledger-name">MMTS</span>
           <span className="ledger-count">{counts.mmts}</span>
-          <span className="ledger-meta">2019 TT</span>
+          <span className="ledger-meta">
+            <span className="meta-desktop">2019 timetable</span>
+            <span className="meta-phone">2019 timetable</span>
+          </span>
         </button>
       </div>
 
