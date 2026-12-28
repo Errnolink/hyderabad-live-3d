@@ -4,6 +4,7 @@ import '@fontsource-variable/anek-telugu/standard.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import './cinema.css';
+import './trip.css';
 import App from './App';
 
 const rootEl = document.getElementById('root');

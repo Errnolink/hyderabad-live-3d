@@ -1,0 +1,526 @@
+/* Cinema Trip view — floating choices, projected step labels, crowded-trip edge fallback */
+
+.trip-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 46% 36% at 18% 12%, rgb(var(--paper) / 0.88), transparent 82%),
+    radial-gradient(ellipse 52% 36% at 18% 92%, rgb(var(--paper) / 0.90), transparent 84%);
+}
+
+.cinema-back {
+  position: absolute;
+  top: var(--top);
+  left: var(--edge);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 22px;
+  font-weight: 570;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  --feather: 18px;
+  --density: 0.86;
+}
+
+.cinema-back svg {
+  width: 28px;
+  height: 22px;
+  color: var(--signal);
+  stroke-width: 2.3;
+}
+
+.journey-title {
+  position: absolute;
+  top: calc(var(--top) + 56px);
+  left: var(--edge);
+  max-width: calc(100vw - var(--edge) * 2 - 70px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 20px;
+  --density: 0.92;
+  --feather: 60px;
+  z-index: 24;
+}
+
+.journey-title h1 {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28em;
+  font-size: clamp(32px, 3.8vw, 62px);
+  font-weight: 645;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+
+.journey-title h1 svg {
+  width: 0.82em;
+  height: 0.56em;
+  color: var(--signal);
+  stroke-width: 2.6;
+}
+
+.journey-meta {
+  margin: 0;
+  color: var(--support);
+  font-size: 18px;
+  font-weight: 460;
+}
+
+.journey-actions {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: -2px;
+}
+
+.journey-actions button {
+  min-width: auto;
+  min-height: 36px;
+  font-size: 15px;
+  font-weight: 520;
+  color: var(--support);
+  border-bottom: 1px solid transparent;
+}
+
+.journey-actions button:hover {
+  color: var(--signal);
+  border-bottom-color: var(--signal);
+}
+
+.journey-time-pop {
+  --feather: 20px;
+  --density: 0.94;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.journey-time-pop select,
+.journey-time-pop input {
+  background: rgb(var(--paper) / 0.9);
+  color: var(--ink);
+  border: 0;
+  border-bottom: 1.5px solid var(--rule);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  min-height: 36px;
+  padding: 0 4px;
+}
+
+.journey-time-pop .time-apply {
+  min-width: auto;
+  min-height: 36px;
+  color: var(--signal);
+  font-weight: 620;
+  font-size: 15px;
+}
+
+.trip-notice {
+  --feather: 28px;
+  --density: 0.94;
+  position: absolute;
+  left: var(--edge);
+  bottom: calc(195px + var(--foot));
+  max-width: 480px;
+  font-size: 18px;
+  font-weight: 520;
+  color: var(--signal);
+  z-index: 24;
+}
+
+.choices {
+  position: absolute;
+  bottom: calc(58px + var(--foot));
+  left: var(--edge);
+  display: grid;
+  gap: clamp(20px, 2.8vw, 46px);
+  width: min(760px, calc(100vw - var(--edge) * 2 - 360px));
+  --feather: 68px;
+  --density: 0.94;
+  z-index: 24;
+}
+
+.choices button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-bottom: 16px;
+  border-bottom: 3px solid transparent;
+  text-align: left;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.choices button::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1px;
+  background: rgba(134, 151, 159, 0.72);
+}
+
+.choices button[aria-pressed='true']::after {
+  bottom: -3px;
+  height: 3px;
+  background: var(--signal);
+}
+
+.choices button[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -7px;
+  width: 8px;
+  height: 8px;
+  background: rgb(var(--paper));
+  border: 2px solid var(--signal);
+  border-radius: 50%;
+  z-index: 1;
+}
+
+.choices button[aria-pressed='true'] strong {
+  color: var(--signal);
+}
+
+.choices strong {
+  font-size: clamp(32px, 3.2vw, 54px);
+  font-weight: 640;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.choices small {
+  font-size: 0.5em;
+  font-weight: 540;
+  letter-spacing: -0.015em;
+}
+
+.choices b {
+  margin: 4px 0 4px;
+  font-weight: 580;
+  font-size: clamp(16px, 1.35vw, 22px);
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.choices span {
+  font-size: clamp(14px, 1.1vw, 17px);
+  color: var(--support);
+  font-weight: 445;
+  line-height: 1.25;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .choices button:hover b {
+    color: var(--signal);
+  }
+}
+
+/* Projected map-anchored stop labels */
+.trip-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+}
+
+.stop {
+  --x: 50%;
+  --y: 50%;
+  --angle: -45deg;
+  --length: 68px;
+  --dx: 10px;
+  --dy: -88%;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(var(--x), var(--y));
+  width: 0;
+  height: 0;
+}
+
+.stop::before,
+.stop::after {
+  content: '';
+  position: absolute;
+}
+
+.stop::before {
+  width: var(--length);
+  height: 1.75px;
+  background: var(--ink);
+  transform: rotate(var(--angle));
+  transform-origin: 0 50%;
+}
+
+.stop::after {
+  width: 12px;
+  height: 12px;
+  border: 3.5px solid var(--ink);
+  background: rgb(var(--paper));
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px rgb(var(--paper));
+}
+
+.stop.finish::after {
+  width: 16px;
+  height: 16px;
+  background: var(--signal);
+  border-color: rgb(var(--paper));
+  box-shadow: 0 0 0 3px var(--signal);
+}
+
+.label {
+  --feather: 26px;
+  --density: 0.94;
+  position: absolute;
+  left: calc(cos(var(--angle)) * var(--length));
+  top: calc(sin(var(--angle)) * var(--length));
+  transform: translate(var(--dx), var(--dy));
+  width: max-content;
+  max-width: min(300px, 46vw);
+  font-size: clamp(14px, 1.15vw, 18px);
+  color: var(--support);
+  line-height: 1.24;
+  transition: opacity 150ms var(--ease);
+}
+
+.label h2 {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 625;
+  font-size: 1.38em;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.label p {
+  margin: 2px 0 0;
+}
+
+.label b {
+  font-weight: 620;
+}
+
+.label .step-route {
+  color: var(--ink);
+  font-weight: 520;
+  font-size: 1.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+.label .step-route.blue b { color: var(--blue); }
+.label .step-route.red b { color: var(--red); }
+.label .step-route.green b { color: var(--green); }
+.label .step-route.bus b { color: var(--bus); }
+.label .step-route.mmts b { color: var(--mmts); }
+
+.label .step-honest {
+  font-size: 0.84em;
+  color: var(--signal);
+}
+
+.stop.finish h2 {
+  font-size: 1.65em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stop.finish h2 b {
+  color: var(--signal);
+}
+
+.stop.finish [lang] {
+  color: var(--signal);
+  font-weight: 560;
+  font-size: 1.05em;
+}
+
+/* Crowded-trip fallback: keep dots on map, render exact ordered steps along map edge */
+.cinema-trip[data-crowded='true'] .stop::before {
+  display: none;
+}
+
+.cinema-trip[data-crowded='true'] .trip-steps {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  left: auto;
+  right: var(--edge);
+  top: calc(var(--top) + 64px);
+  bottom: calc(64px + var(--foot));
+  width: min(320px, 34vw);
+  inset: auto var(--edge) calc(64px + var(--foot)) auto;
+  pointer-events: auto;
+  overflow-y: auto;
+}
+
+.cinema-trip[data-crowded='true'] .trip-steps::before {
+  content: '';
+  position: absolute;
+  inset: -40px -48px;
+  background: radial-gradient(ellipse at right, rgb(var(--paper) / 0.94) 55%, transparent 94%);
+  z-index: -1;
+  pointer-events: none;
+}
+
+.cinema-trip[data-crowded='true'] .stop {
+  position: relative;
+  transform: none !important;
+  width: auto;
+  height: auto;
+}
+
+.cinema-trip[data-crowded='true'] .stop::after {
+  display: none;
+}
+
+.cinema-trip[data-crowded='true'] .label {
+  position: relative;
+  left: auto;
+  top: auto;
+  transform: none !important;
+  max-width: 100%;
+  --feather: 14px;
+  --density: 0.92;
+  padding-left: 12px;
+  border-left: 2px solid var(--rule);
+}
+
+.cinema-trip[data-crowded='true'] .stop.finish .label {
+  border-left-color: var(--signal);
+}
+
+@media (max-width: 760px) {
+  .trip-scrim {
+    background: linear-gradient(
+      to bottom,
+      rgb(var(--paper) / 0.94),
+      rgb(var(--paper) / 0.85) 26%,
+      transparent 40%,
+      transparent 80%,
+      rgb(var(--paper) / 0.86)
+    );
+  }
+
+  .cinema-back {
+    font-size: 18px;
+    gap: 8px;
+  }
+
+  .cinema-back svg {
+    width: 22px;
+    height: 18px;
+  }
+
+  .journey-title {
+    top: calc(var(--top) + 46px);
+    left: var(--edge);
+    right: calc(var(--edge) + 34px);
+    max-width: none;
+    gap: 4px 12px;
+    --feather: 22px;
+  }
+
+  .journey-title h1 {
+    font-size: min(7.2vw, 34px);
+    gap: 0.24em;
+  }
+
+  .journey-meta {
+    position: fixed;
+    top: calc(var(--top) + 11px);
+    right: calc(var(--edge) + 38px);
+    font-size: 13px;
+  }
+
+  .journey-actions {
+    gap: 12px;
+  }
+
+  .journey-actions button {
+    font-size: 13.5px;
+    min-height: 30px;
+  }
+
+  .choices {
+    top: calc(var(--top) + 132px);
+    bottom: auto;
+    left: var(--edge);
+    right: var(--edge);
+    width: auto;
+    gap: 3vw;
+    --feather: 24px;
+  }
+
+  .choices button {
+    gap: 1px;
+    padding-bottom: 10px;
+  }
+
+  .choices strong {
+    font-size: min(7.2vw, 32px);
+  }
+
+  .choices b {
+    font-size: clamp(12.5px, 3.4vw, 15px);
+    margin: 2px 0;
+  }
+
+  .choices span {
+    font-size: clamp(11px, 3.0vw, 13.5px);
+  }
+
+  .trip-notice {
+    top: calc(var(--top) + 150px);
+    bottom: auto;
+    right: var(--edge);
+    font-size: 16px;
+  }
+
+  .label {
+    --feather: 14px;
+    max-width: 58vw;
+    font-size: clamp(12.5px, 3.5vw, 15px);
+  }
+
+  .stop::after {
+    width: 9px;
+    height: 9px;
+    border-width: 2.5px;
+  }
+
+  .stop.finish::after {
+    width: 12px;
+    height: 12px;
+  }
+
+  .cinema-trip[data-crowded='true'] .trip-steps {
+    inset: auto var(--edge) calc(40px + var(--foot)) var(--edge);
+    width: auto;
+    max-height: 36dvh;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+}

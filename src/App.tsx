@@ -25,6 +25,7 @@ import type { LandmarkRig } from './three/landmarks';
 import { VehiclePanel } from './ui/VehiclePanel';
 import { StationPanel } from './ui/StationPanel';
 import { CinemaOpening, LightMode } from './ui/CinemaOpening';
+import { CinemaTrip } from './ui/CinemaTrip';
 import type { RouteEndpoint, RouteOption, RouteResponse } from './sim/routingTypes';
 
 const TripPlanner = React.lazy(() =>
@@ -163,6 +164,7 @@ export default function App() {
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [activeRoute, setActiveRoute] = useState<RouteOption | null>(null);
   const [activeTripResp, setActiveTripResp] = useState<RouteResponse | null>(null);
+  const [activeTripEndpoints, setActiveTripEndpoints] = useState<{ from: RouteEndpoint; to: RouteEndpoint } | null>(null);
   const [savedQuery, setSavedQuery] = useState('');
   const [openEditorSignal, setOpenEditorSignal] = useState(0);
   const [pickMapMode, setPickMapMode] = useState<'from' | 'to' | null>(null);
@@ -799,7 +801,7 @@ export default function App() {
   );
 
   const handleTripLoaded = useCallback(
-    (resp: RouteResponse, _from: RouteEndpoint, _to: RouteEndpoint, query: string) => {
+    (resp: RouteResponse, from: RouteEndpoint, to: RouteEndpoint, query: string) => {
       const m = mapViewRef.current?.map;
       if (m && !savedCameraRef.current) {
         const c = m.getCenter();
@@ -811,8 +813,9 @@ export default function App() {
         };
       }
       setSavedQuery(query);
+      setActiveTripEndpoints({ from, to });
       setActiveTripResp(resp);
-      setPlannerOpen(true);
+      setPlannerOpen(false);
       if (resp.options && resp.options.length > 0) {
         handleSelectRoute(resp.options[0]);
       } else {
@@ -822,8 +825,61 @@ export default function App() {
     [handleSelectRoute]
   );
 
+  const handleCloseTrip = useCallback((clearQuery = false) => {
+    setActiveTripResp(null);
+    setActiveTripEndpoints(null);
+    setPlannerOpen(false);
+    handleSelectRoute(null);
+    if (clearQuery) setSavedQuery('');
+    const cam = savedCameraRef.current;
+    savedCameraRef.current = null;
+    if (cam && mapViewRef.current) {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      mapViewRef.current.map.easeTo({ ...cam, duration: reducedMotion ? 0 : 650 });
+    }
+  }, [handleSelectRoute]);
+
+  const rerunTrip = useCallback(
+    async (
+      from: RouteEndpoint,
+      to: RouteEndpoint,
+      mode: 'departAt' | 'arriveBy',
+      reqSec: number
+    ) => {
+      try {
+        const params = new URLSearchParams({
+          fromLng: String(from.lng),
+          fromLat: String(from.lat),
+          fromName: from.label,
+          toLng: String(to.lng),
+          toLat: String(to.lat),
+          toName: to.label,
+          timeMode: mode,
+          sec: String(Math.round(reqSec)),
+          day: String(realSolar.istDayOfWeek),
+        });
+        if (from.stopIndices && from.stopIndices.length > 0) {
+          params.set('fromStops', from.stopIndices.join(','));
+        }
+        if (to.stopIndices && to.stopIndices.length > 0) {
+          params.set('toStops', to.stopIndices.join(','));
+        }
+        const res = await fetch(`/api/route?${params.toString()}`);
+        const data = (await res.json()) as RouteResponse;
+        if (res.ok && data.ok) {
+          handleTripLoaded(data, from, to, `${from.label} to ${to.label}`);
+        }
+      } catch {
+        // leave current trip displayed on network failure
+      }
+    },
+    [handleTripLoaded, realSolar.istDayOfWeek]
+  );
+
   const hasSelection = Boolean(selectedVehicle || selectedStation);
-  const showOpening = !hasSelection && !activeRoute && !activeTripResp && !plannerOpen;
+  const showOpening = !hasSelection && !activeTripResp && !plannerOpen;
 
   return (
     <main className="app-shell">
@@ -854,6 +910,38 @@ export default function App() {
         onSavedQueryChange={setSavedQuery}
         openEditorSignal={openEditorSignal}
       />
+
+      {!hasSelection && activeTripResp && activeTripEndpoints && (
+        <CinemaTrip
+          map={mapViewRef.current?.map ?? null}
+          tripResp={activeTripResp}
+          activeRoute={activeRoute}
+          liveBusLegIds={liveBusLegIds}
+          onSelectRoute={handleSelectRoute}
+          onBack={() => handleCloseTrip(false)}
+          onEdit={() => {
+            setActiveTripResp(null);
+            setActiveTripEndpoints(null);
+            handleSelectRoute(null);
+            setOpenEditorSignal((n) => n + 1);
+          }}
+          onSwap={() => {
+            void rerunTrip(
+              activeTripEndpoints.to,
+              activeTripEndpoints.from,
+              activeTripResp.timeMode,
+              activeTripResp.requestedSec
+            );
+          }}
+          onClear={() => handleCloseTrip(true)}
+          onChangeTime={(mode, sec) => {
+            void rerunTrip(activeTripEndpoints.from, activeTripEndpoints.to, mode, sec);
+          }}
+          isNight={lightSolar.nightFactor >= 0.45}
+          from={activeTripEndpoints.from}
+          to={activeTripEndpoints.to}
+        />
+      )}
 
       {plannerOpen && (
         <Suspense fallback={null}>

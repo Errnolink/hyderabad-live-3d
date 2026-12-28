@@ -314,10 +314,10 @@ export function buildCityStyle(
         source: 'routeWalk',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isNight ? '#F0EAE0' : '#2C2620',
-          'line-width': 3.2,
-          'line-dasharray': [1.6, 2.2],
-          'line-opacity': 0.92,
+          'line-color': isNight ? '#FFFDF5' : '#101D23',
+          'line-width': 3.5,
+          'line-dasharray': [0.5, 2.2],
+          'line-opacity': 0.95,
         },
       },
       {
@@ -326,9 +326,9 @@ export function buildCityStyle(
         source: 'routeTransit',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isNight ? '#080D13' : '#FFFFFF',
-          'line-width': 8.5,
-          'line-opacity': 0.85,
+          'line-color': isNight ? '#060C12' : '#F4F1E8',
+          'line-width': 10,
+          'line-opacity': 0.78,
         },
       },
       {
@@ -338,36 +338,8 @@ export function buildCityStyle(
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': 5.2,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 14, 6.5],
           'line-opacity': 1,
-        },
-      },
-      {
-        id: 'route-stops',
-        type: 'circle',
-        source: 'routeStops',
-        paint: {
-          'circle-radius': ['get', 'radius'],
-          'circle-color': isNight ? '#0D141C' : '#FFFFFF',
-          'circle-stroke-color': ['get', 'color'],
-          'circle-stroke-width': 2.6,
-        },
-      },
-      {
-        id: 'route-stop-labels',
-        type: 'symbol',
-        source: 'routeStops',
-        layout: {
-          'text-field': ['get', 'name'],
-          'text-font': FONT,
-          'text-size': 11.5,
-          'text-anchor': 'bottom',
-          'text-offset': [0, -0.7],
-        },
-        paint: {
-          'text-color': isNight ? '#F7F3EA' : '#1E1B18',
-          'text-halo-color': isNight ? '#080D13' : '#F5F1E9',
-          'text-halo-width': 1.8,
         },
       },
     ],
@@ -468,6 +440,8 @@ export function updateStylePalette(
   safeLayout('place', 'text-padding', isNight ? 20 : 16);
   safePaint('station-name', 'text-color', palette.stationLabelText);
   safePaint('station-name', 'text-halo-color', palette.labelHalo);
+  safePaint('route-walk', 'line-color', isNight ? '#FFFDF5' : '#101D23');
+  safePaint('route-transit-casing', 'line-color', isNight ? '#060C12' : '#F4F1E8');
   safePaint('route-walk', 'line-color', isNight ? '#F0EAE0' : '#2C2620');
   safePaint('route-transit-casing', 'line-color', isNight ? '#080D13' : '#FFFFFF');
   safePaint('route-stops', 'circle-color', isNight ? '#0D141C' : '#FFFFFF');
@@ -622,9 +596,20 @@ export function setActiveRouteGeoJson(
           geometry: { type: 'LineString', coordinates: leg.coords },
         });
       } else {
+        let cinemaColor = leg.lineColor;
+        const lc = leg.lineColor.toLowerCase();
+        if (leg.mode === 'metro') {
+          if (lc.includes('e31e24') || leg.routeId === 'red') cinemaColor = isNight ? '#FF6066' : '#D63846';
+          else if (lc.includes('1f9a48') || leg.routeId === 'green') cinemaColor = isNight ? '#21CF78' : '#1E8F48';
+          else cinemaColor = isNight ? '#4DBDFF' : '#1F85DE';
+        } else if (leg.mode === 'bus') {
+          cinemaColor = isNight ? '#FFBB42' : '#BB5100';
+        } else if (leg.mode === 'mmts') {
+          cinemaColor = isNight ? '#D5E0E3' : '#1E3140';
+        }
         transitFeatures.push({
           type: 'Feature',
-          properties: { color: leg.lineColor, mode: leg.mode },
+          properties: { color: cinemaColor, mode: leg.mode },
           geometry: { type: 'LineString', coordinates: leg.coords },
         });
       }

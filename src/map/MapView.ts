@@ -209,7 +209,10 @@ export class MapView {
       }
       if (Number.isFinite(minLng)) {
         this.userZoomOrEase = true;
-        const isPhone = this.map.getContainer().clientWidth < 680;
+        const isPhone = this.map.getContainer().clientWidth <= 760;
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         this.map.fitBounds(
           [
             [minLng, minLat],
@@ -217,11 +220,11 @@ export class MapView {
           ],
           {
             padding: isPhone
-              ? { top: 112, bottom: 315, left: 32, right: 32 }
-              : { top: 90, bottom: 90, left: 390, right: 120 },
-            pitch: 50,
+              ? { top: 290, bottom: 195, left: 44, right: 44 }
+              : { top: 155, bottom: 225, left: 170, right: 170 },
+            pitch: isPhone ? 24 : 36,
             maxZoom: 15.6,
-            duration: 850,
+            duration: reducedMotion ? 0 : 850,
           }
         );
       }
