@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-server/
+*.log
+*.pb
+*.zip
+.DS_Store
+Thumbs.db
+.env
+.env.*
+tmp/
+.tmp/
