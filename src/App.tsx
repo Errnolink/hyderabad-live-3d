@@ -29,6 +29,49 @@ import { StationPanel } from './ui/StationPanel';
 const BUS_POLL_INTERVAL_MS = 15_000;
 const UI_SYNC_INTERVAL_MS = 500;
 
+// Module-level promise cache so React StrictMode dev double-mount fetches each JSON only once
+let metroDataPromise: Promise<MetroDataset> | null = null;
+let busRoadsPromise: Promise<BusRoadGraphData | null> | null = null;
+let busMetaPromise: Promise<BusMetaDataset | null> | null = null;
+let mmtsDataPromise: Promise<MmtsDataset | null> | null = null;
+
+function fetchMetroOnce(): Promise<MetroDataset> {
+  if (!metroDataPromise) {
+    metroDataPromise = fetch('/data/metro.json').then((r) => {
+      if (!r.ok) throw new Error(`metro.json HTTP ${r.status}`);
+      return r.json() as Promise<MetroDataset>;
+    });
+  }
+  return metroDataPromise;
+}
+
+function fetchBusRoadsOnce(): Promise<BusRoadGraphData | null> {
+  if (!busRoadsPromise) {
+    busRoadsPromise = fetch('/data/bus-roads.json').then((r) =>
+      r.ok ? (r.json() as Promise<BusRoadGraphData>) : null
+    );
+  }
+  return busRoadsPromise;
+}
+
+function fetchBusMetaOnce(): Promise<BusMetaDataset | null> {
+  if (!busMetaPromise) {
+    busMetaPromise = fetch('/data/bus-meta.json').then((r) =>
+      r.ok ? (r.json() as Promise<BusMetaDataset>) : null
+    );
+  }
+  return busMetaPromise;
+}
+
+function fetchMmtsOnce(): Promise<MmtsDataset | null> {
+  if (!mmtsDataPromise) {
+    mmtsDataPromise = fetch('/data/mmts.json').then((r) =>
+      r.ok ? (r.json() as Promise<MmtsDataset>) : null
+    );
+  }
+  return mmtsDataPromise;
+}
+
 interface HydDebugHandle {
   map: () => MapView['map'] | null;
   counts: () => { metro: number; bus: number; busMoving: number; mmts: number };
@@ -90,6 +133,10 @@ export default function App() {
     info: StationInfo;
     departures: StationDeparture[];
   } | null>(null);
+  const showPerf =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('perf') === '1';
+  const [perfFps, setPerfFps] = useState<number | null>(null);
 
   // Sync refs with state
   useEffect(() => {
@@ -118,6 +165,7 @@ export default function App() {
     root.setProperty('--muted', palette.uiMuted);
     root.setProperty('--rule', palette.uiRule);
     root.setProperty('--accent', palette.uiAccent);
+    document.documentElement.setAttribute('data-theme', palette.isDarkUi ? 'dark' : 'light');
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) metaTheme.setAttribute('content', palette.uiSurface);
   };
@@ -264,12 +312,11 @@ export default function App() {
     });
     mapViewRef.current = mapView;
 
-    // Fetch prepared datasets in parallel (fast local static files)
+    // Fetch prepared datasets in parallel (cached at module level across StrictMode remounts)
     const loadDatasets = async () => {
       try {
-        const metroRes = await fetch('/data/metro.json');
-        if (metroRes.ok && !cancelled) {
-          const metroData = (await metroRes.json()) as MetroDataset;
+        const metroData = await fetchMetroOnce();
+        if (!cancelled) {
           const metroSim = new MetroSim(metroData);
           metroSimRef.current = metroSim;
           overlay.setMetroData(metroSim.getShapes(), metroSim.getStations());
@@ -280,10 +327,7 @@ export default function App() {
       }
 
       // Load bus road graph + meta and MMTS in parallel
-      const busLoad = Promise.all([
-        fetch('/data/bus-roads.json').then((r) => (r.ok ? (r.json() as Promise<BusRoadGraphData>) : null)),
-        fetch('/data/bus-meta.json').then((r) => (r.ok ? (r.json() as Promise<BusMetaDataset>) : null)),
-      ])
+      const busLoad = Promise.all([fetchBusRoadsOnce(), fetchBusMetaOnce()])
         .then(([roadData, metaData]) => {
           if (cancelled) return;
           const graph = roadData ? new BusRoadGraph(roadData) : null;
@@ -298,8 +342,7 @@ export default function App() {
           }
         });
 
-      const mmtsLoad = fetch('/data/mmts.json')
-        .then((r) => (r.ok ? (r.json() as Promise<MmtsDataset>) : null))
+      const mmtsLoad = fetchMmtsOnce()
         .then((mmtsData) => {
           if (cancelled || !mmtsData) return;
           const mmtsSim = new MmtsSim(mmtsData);
@@ -353,10 +396,21 @@ export default function App() {
     }, BUS_POLL_INTERVAL_MS);
 
     // Animation loop: updates all active vehicle poses every frame for silky 60 FPS
+    let perfFrames = 0;
+    let perfStartMs = performance.now();
     const tick = () => {
       if (cancelled) return;
       const now = new Date();
       const nowMs = now.getTime();
+      if (showPerf) {
+        perfFrames++;
+        const perfNow = performance.now();
+        if (perfNow - perfStartMs >= 1000) {
+          setPerfFps(Math.round((perfFrames * 1000) / (perfNow - perfStartMs)));
+          perfFrames = 0;
+          perfStartMs = perfNow;
+        }
+      }
       const overrideSec = previewHourRef.current !== null ? previewHourRef.current * 3600 : null;
       const s = computeHyderabadSolarState(now, overrideSec);
 
@@ -590,6 +644,14 @@ export default function App() {
       />
 
       {bootMessage && <div className="boot-status">{bootMessage}</div>}
+      {showPerf && perfFps !== null && (
+        <div
+          className="boot-status"
+          style={bootMessage ? { top: 'max(46px, env(safe-area-inset-top))' } : undefined}
+        >
+          {perfFps} FPS
+        </div>
+      )}
 
       <LayerLedger
         visibility={visibility}

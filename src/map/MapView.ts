@@ -28,6 +28,7 @@ export class MapView {
   private lastSolar: SolarState | null = null;
   private pointerDownPos: { x: number; y: number; type: string } | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private userZoomOrEase = false;
 
   constructor(
     container: HTMLElement,
@@ -90,10 +91,26 @@ export class MapView {
     canvas.addEventListener('pointerdown', onPointerDown, { passive: true });
     canvas.addEventListener('pointerup', onPointerUp, { passive: true });
 
-    // Cancel vehicle follow on user pan
+    // Cancel vehicle follow on user pan; pause center follow during zoom/rotate/pitch/ease transitions
     this.map.on('dragstart', (ev) => {
       if (ev.originalEvent) callbacks.onUserDrag();
     });
+    this.map.on('zoomstart', () => {
+      this.userZoomOrEase = true;
+    });
+    this.map.on('rotatestart', () => {
+      this.userZoomOrEase = true;
+    });
+    this.map.on('pitchstart', () => {
+      this.userZoomOrEase = true;
+    });
+    const clearZoomEase = () => {
+      this.userZoomOrEase = false;
+    };
+    this.map.on('zoomend', clearZoomEase);
+    this.map.on('rotateend', clearZoomEase);
+    this.map.on('pitchend', clearZoomEase);
+    this.map.on('moveend', clearZoomEase);
 
     this.map.on('style.load', () => {
       this.styleReady = true;
@@ -119,12 +136,14 @@ export class MapView {
     for (const layer of style.layers) {
       const id = layer.id;
 
-      // Suppress noisy default POI / transit icons that compete with our 3D model
+      // Suppress noisy default POI / transit / highway shield clutter that competes with our 3D model
       if (
         id.startsWith('poi') ||
         id === 'airport' ||
+        id.includes('shield') ||
+        id.includes('one_way_arrow') ||
         id.includes('transit_rail') ||
-        id.includes('railway') && layer.type === 'symbol'
+        id.includes('major_rail')
       ) {
         try {
           this.map.setLayoutProperty(id, 'visibility', 'none');
@@ -134,19 +153,19 @@ export class MapView {
         continue;
       }
 
-      // Ensure 3D buildings appear immediately at opening zoom 13.4
+      // Ensure 3D buildings appear immediately at opening zoom 13.4 with sculpted relief
       if (id === 'building-3d') {
         try {
-          this.map.setLayerZoomRange('building-3d', 12.2, 24);
+          this.map.setLayerZoomRange('building-3d', 12.0, 24);
           this.map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true);
           this.map.setPaintProperty('building-3d', 'fill-extrusion-height', [
             'interpolate',
             ['linear'],
             ['zoom'],
-            12.2,
-            ['*', ['coalesce', ['get', 'render_height'], 8], 0.55],
-            13.6,
-            ['coalesce', ['get', 'render_height'], 8],
+            12.0,
+            ['*', ['coalesce', ['get', 'render_height'], 9], 0.8],
+            13.2,
+            ['coalesce', ['get', 'render_height'], 9],
           ]);
           this.map.setPaintProperty('building-3d', 'fill-extrusion-base', [
             'coalesce',
@@ -206,7 +225,7 @@ export class MapView {
       // ignore if unsupported
     }
 
-    // 3. Restyle base vector layers continuously
+    // 3. Restyle EVERY base vector layer continuously (no glowing un-styled polygons at night)
     for (const layer of style.layers) {
       const id = layer.id;
       const type = layer.type;
@@ -214,20 +233,42 @@ export class MapView {
       try {
         if (type === 'background') {
           this.map.setPaintProperty(id, 'background-color', palette.landBg);
+        } else if (type === 'raster' && id === 'natural_earth') {
+          this.map.setPaintProperty(id, 'raster-opacity', palette.isDarkUi ? 0.08 : 0.25);
         } else if (type === 'fill') {
-          if (id === 'water' || id.startsWith('water_')) {
+          if (id === 'water' || id.startsWith('water_') || id === 'landcover_wetland') {
             this.map.setPaintProperty(id, 'fill-color', palette.water);
-          } else if (id.includes('park') || id.includes('landcover_wood') || id.includes('landcover_grass')) {
+          } else if (
+            id.includes('park') ||
+            id.includes('landcover_wood') ||
+            id.includes('landcover_grass') ||
+            id === 'landuse_pitch' ||
+            id === 'landuse_track' ||
+            id === 'landuse_cemetery'
+          ) {
             this.map.setPaintProperty(id, 'fill-color', palette.park);
-            this.map.setPaintProperty(id, 'fill-opacity', 0.82);
-          } else if (id.includes('landcover_sand') || id.includes('landuse_residential')) {
-            this.map.setPaintProperty(id, 'fill-color', palette.landBg);
-            this.map.setPaintProperty(id, 'fill-opacity', 0.4);
+            this.map.setPaintProperty(id, 'fill-opacity', palette.isDarkUi ? 0.65 : 0.8);
           } else if (id === 'building') {
             this.map.setPaintProperty(id, 'fill-color', palette.buildingLow);
             this.map.setPaintProperty(id, 'fill-outline-color', palette.roadCasing);
-          } else if (id.includes('road_area')) {
+          } else if (
+            id.includes('aeroway') ||
+            id.includes('road_area')
+          ) {
             this.map.setPaintProperty(id, 'fill-color', palette.roadMinor);
+            this.map.setPaintProperty(id, 'fill-opacity', palette.isDarkUi ? 0.72 : 0.9);
+          } else if (
+            id === 'landuse_hospital' ||
+            id === 'landuse_school' ||
+            id === 'landuse_residential' ||
+            id === 'landcover_sand' ||
+            id === 'landcover_ice'
+          ) {
+            // Keep institutional/aerodrome/landuse pads quiet so transit owns the contrast
+            this.map.setPaintProperty(id, 'fill-color', palette.landBg);
+            this.map.setPaintProperty(id, 'fill-opacity', palette.isDarkUi ? 0.9 : 0.45);
+          } else {
+            this.map.setPaintProperty(id, 'fill-color', palette.landBg);
           }
         } else if (type === 'fill-extrusion' && id === 'building-3d') {
           this.map.setPaintProperty(id, 'fill-extrusion-color', [
@@ -245,6 +286,9 @@ export class MapView {
         } else if (type === 'line') {
           if (id.includes('waterway')) {
             this.map.setPaintProperty(id, 'line-color', palette.water);
+          } else if (id.includes('aeroway')) {
+            this.map.setPaintProperty(id, 'line-color', palette.roadCasing);
+            this.map.setPaintProperty(id, 'line-opacity', palette.isDarkUi ? 0.45 : 0.7);
           } else if (id.includes('casing')) {
             this.map.setPaintProperty(id, 'line-color', palette.roadCasing);
           } else if (
@@ -263,7 +307,7 @@ export class MapView {
           } else if (id.includes('park_outline')) {
             this.map.setPaintProperty(id, 'line-color', palette.park);
           } else if (id.includes('boundary')) {
-            this.map.setPaintProperty(id, 'line-opacity', 0.25);
+            this.map.setPaintProperty(id, 'line-opacity', palette.isDarkUi ? 0.16 : 0.25);
           }
         } else if (type === 'symbol') {
           this.map.setPaintProperty(id, 'text-color', palette.labelText);
@@ -278,6 +322,7 @@ export class MapView {
 
   public focusOnVehicle(lng: number, lat: number, immediateZoom?: number): void {
     const targetZoom = immediateZoom ?? Math.max(this.map.getZoom(), 15.8);
+    this.userZoomOrEase = true;
     this.map.easeTo({
       center: [lng, lat],
       zoom: targetZoom,
@@ -288,10 +333,13 @@ export class MapView {
   }
 
   public followCenter(lng: number, lat: number): void {
+    // Do not cancel in-progress user zoom/pitch/bearing animations
+    if (this.map.isZooming() || this.map.isRotating() || this.userZoomOrEase) return;
     this.map.setCenter([lng, lat]);
   }
 
   public focusOnStation(lng: number, lat: number): void {
+    this.userZoomOrEase = true;
     this.map.easeTo({
       center: [lng, lat],
       zoom: Math.max(this.map.getZoom(), 15.4),

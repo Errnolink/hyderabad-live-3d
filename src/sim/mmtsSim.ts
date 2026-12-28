@@ -270,18 +270,54 @@ export class MmtsSim {
     for (const shape of dataset.shapes) {
       this.shapeMap.set(shape.id, shape);
     }
+    const snapToRail = (lng: number, lat: number): [number, number] => {
+      const sx = lng * M_PER_DEG_LNG;
+      const sy = lat * M_PER_DEG_LAT;
+      let bestDistSq = Infinity;
+      let bestLng = lng;
+      let bestLat = lat;
+      for (const sh of dataset.shapes) {
+        const coords = sh.coords;
+        for (let i = 0; i < coords.length - 1; i++) {
+          const ax = coords[i][0] * M_PER_DEG_LNG;
+          const ay = coords[i][1] * M_PER_DEG_LAT;
+          const bx = coords[i + 1][0] * M_PER_DEG_LNG;
+          const by = coords[i + 1][1] * M_PER_DEG_LAT;
+          const vx = bx - ax;
+          const vy = by - ay;
+          const lenSq = vx * vx + vy * vy;
+          let t = lenSq > 1e-6 ? ((sx - ax) * vx + (sy - ay) * vy) / lenSq : 0;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          const px = ax + vx * t;
+          const py = ay + vy * t;
+          const dSq = (sx - px) * (sx - px) + (sy - py) * (sy - py);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestLng = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t;
+            bestLat = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t;
+          }
+        }
+      }
+      return bestDistSq <= 450 * 450 ? [bestLng, bestLat] : [lng, lat];
+    };
+
     for (const st of dataset.stations) {
-      this.stationMap.set(st.id, st);
+      const [snappedLng, snappedLat] = snapToRail(st.lng, st.lat);
+      this.stationMap.set(st.id, { ...st, lng: snappedLng, lat: snappedLat });
     }
 
-    this.stationsInfo = dataset.stations.map((st) => ({
-      id: st.id,
-      kind: 'mmts' as const,
-      name: st.name,
-      lng: st.lng,
-      lat: st.lat,
-      lines: [{ id: 'mmts', name: 'MMTS', color: MMTS_COLOR }],
-    }));
+    this.stationsInfo = dataset.stations.map((st) => {
+      const snapped = this.stationMap.get(st.id)!;
+      return {
+        id: st.id,
+        kind: 'mmts' as const,
+        name: st.name,
+        lng: snapped.lng,
+        lat: snapped.lat,
+        lines: [{ id: 'mmts', name: 'MMTS', color: MMTS_COLOR }],
+      };
+    });
 
     for (const trip of dataset.trips) {
       this.tripMap.set(trip.id, trip);

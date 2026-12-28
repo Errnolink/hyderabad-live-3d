@@ -65,6 +65,13 @@ html, body, #root {
   width: 34px !important;
   height: 34px !important;
   border-bottom-color: var(--rule) !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Crisp light icons on dark charcoal controls at dusk/night */
+html[data-theme='dark'] .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: invert(0.92) brightness(1.05);
 }
 
 /* Header mark — top left */
@@ -77,6 +84,8 @@ html, body, #root {
   flex-direction: column;
   gap: 6px;
   pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .title-block {
@@ -200,6 +209,8 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .feed-alert {
@@ -675,11 +686,16 @@ html, body, #root {
   }
 
   .detail-panel {
-    left: max(10px, env(safe-area-inset-left));
-    right: max(10px, env(safe-area-inset-right));
-    bottom: max(10px, env(safe-area-inset-bottom));
+    left: 0;
+    right: 0;
+    bottom: 0;
     width: auto;
     max-height: 38dvh;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-radius: 2px 2px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
   }
 
   .panel-close {

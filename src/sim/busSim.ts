@@ -12,8 +12,8 @@ const RAD2DEG = 180 / Math.PI;
 const M_PER_DEG_LAT = 110675.0;
 const M_PER_DEG_LNG = 111319.49 * Math.cos(17.4 * DEG2RAD);
 
-const COLOR_MOVING = '#E86A24'; // saffron-vermilion
-const COLOR_STOPPED = '#B57852'; // muted sandstone-ochre
+const COLOR_MOVING = '#FF5E14'; // vivid saffron-vermilion
+const COLOR_STOPPED = '#C48155'; // warm sandstone-ochre
 
 const SNAP_MAX_DIST_M = 180;
 const JUMP_RESET_DIST_M = 2500;

@@ -400,6 +400,33 @@ export class ThreeOverlay implements CustomLayerInterface {
   ): void {
     this.metroShapes = shapes;
     if (lineColors) this.metroLineColors = { ...lineColors };
+    const snapToMetro = (x: number, z: number): [number, number] => {
+      let bestDistSq = Infinity;
+      let bx = x;
+      let bz = z;
+      for (let si = 0; si < shapes.length; si++) {
+        const coords = shapes[si].coords;
+        for (let ci = 0; ci < coords.length - 1; ci++) {
+          const ax = lngToLocalX(coords[ci][0]);
+          const az = latToLocalZ(coords[ci][1]);
+          const cx = lngToLocalX(coords[ci + 1][0]);
+          const cz = latToLocalZ(coords[ci + 1][1]);
+          const vx = cx - ax;
+          const vz = cz - az;
+          const lenSq = vx * vx + vz * vz;
+          const t = lenSq > 1e-6 ? clamp01(((x - ax) * vx + (z - az) * vz) / lenSq) : 0;
+          const px = ax + vx * t;
+          const pz = az + vz * t;
+          const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bx = px;
+            bz = pz;
+          }
+        }
+      }
+      return bestDistSq <= 60 * 60 ? [bx, bz] : [x, z];
+    };
     this.metroStations = stations.map((s) => {
       const firstLine = s.lines[0];
       const lineColor =
@@ -407,12 +434,13 @@ export class ThreeOverlay implements CustomLayerInterface {
           ? resolveMetroLineColor(firstLine, this.metroLineColors)
           : firstLine?.color || resolveMetroLineColor(firstLine?.id ?? '', this.metroLineColors);
       const isInterchange = Boolean(s.isInterchange) || s.lines.length > 1;
+      const [sx, sz] = snapToMetro(lngToLocalX(s.lng), latToLocalZ(s.lat));
       return {
         id: s.id,
         kind: 'metro' as const,
-        x: lngToLocalX(s.lng),
+        x: sx,
         y: METRO_DECK_TOP_M + 0.05,
-        z: latToLocalZ(s.lat),
+        z: sz,
         isInterchange,
         color: isInterchange ? '#F4F1EA' : lineColor,
       };
@@ -428,15 +456,48 @@ export class ThreeOverlay implements CustomLayerInterface {
     stations: Array<MmtsStationData | StationInfo>
   ): void {
     this.mmtsShapes = shapes;
-    this.mmtsStations = stations.map((s) => ({
-      id: s.id,
-      kind: 'mmts' as const,
-      x: lngToLocalX(s.lng),
-      y: MMTS_RAIL_TOP_M,
-      z: latToLocalZ(s.lat),
-      isInterchange: false,
-      color: DEFAULT_MMTS_COLOR,
-    }));
+    // Project each MMTS station puck onto the nearest OSM rail track segment so it sits dead-center
+    const snapToShapes = (x: number, z: number): [number, number] => {
+      let bestDistSq = Infinity;
+      let bx = x;
+      let bz = z;
+      for (let si = 0; si < shapes.length; si++) {
+        const coords = shapes[si].coords;
+        for (let ci = 0; ci < coords.length - 1; ci++) {
+          const ax = lngToLocalX(coords[ci][0]);
+          const az = latToLocalZ(coords[ci][1]);
+          const cx = lngToLocalX(coords[ci + 1][0]);
+          const cz = latToLocalZ(coords[ci + 1][1]);
+          const vx = cx - ax;
+          const vz = cz - az;
+          const lenSq = vx * vx + vz * vz;
+          const t = lenSq > 1e-6 ? clamp01(((x - ax) * vx + (z - az) * vz) / lenSq) : 0;
+          const px = ax + vx * t;
+          const pz = az + vz * t;
+          const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bx = px;
+            bz = pz;
+          }
+        }
+      }
+      // Only snap within 450m so genuine stations never jump to an unrelated branch
+      return bestDistSq <= 450 * 450 ? [bx, bz] : [x, z];
+    };
+
+    this.mmtsStations = stations.map((s) => {
+      const [sx, sz] = snapToShapes(lngToLocalX(s.lng), latToLocalZ(s.lat));
+      return {
+        id: s.id,
+        kind: 'mmts' as const,
+        x: sx,
+        y: MMTS_RAIL_TOP_M + 0.04,
+        z: sz,
+        isInterchange: false,
+        color: DEFAULT_MMTS_COLOR,
+      };
+    });
 
     this.rebuildMmtsInfra();
     this.stationsDirty = true;
@@ -498,11 +559,13 @@ export class ThreeOverlay implements CustomLayerInterface {
     }
     this.sunLight.position.copy(this._sunVec).multiplyScalar(400);
     this.sunLight.color.setHex(palette.threeSunColor);
-    this.sunLight.intensity = palette.threeSunIntensity;
+    // Keep Three.js vehicle lighting rich at night so instanced transit colors glow cleanly against dark buildings
+    const nightBoost = clamp01((palette.windowGlow - 0.2) / 0.8);
+    this.sunLight.intensity = palette.threeSunIntensity + nightBoost * 0.65;
 
     this.hemiLight.color.setHex(palette.threeHemiSky);
     this.hemiLight.groundColor.setHex(palette.threeHemiGround);
-    this.hemiLight.intensity = palette.threeHemiIntensity;
+    this.hemiLight.intensity = Math.max(palette.threeHemiIntensity, 0.95 + nightBoost * 0.95);
 
     this.viaductDeckMat.color.setHex(palette.viaductDeckColor);
     this.viaductDeckMat.opacity = palette.viaductOpacity;
@@ -515,19 +578,18 @@ export class ThreeOverlay implements CustomLayerInterface {
     this.windowGlow = palette.windowGlow;
 
     // Brighten luminous Metro guideway strips & MMTS rails as night falls
-    const stripeOpacity = lerp(0.76, 0.98, clamp01((palette.windowGlow - 0.15) / 0.85));
+    const stripeOpacity = lerp(0.88, 1.0, clamp01((palette.windowGlow - 0.15) / 0.85));
     for (const m of this.metroStripeMats) m.opacity = stripeOpacity;
-    this.mmtsStripeMat.opacity = lerp(0.62, 0.92, clamp01((palette.windowGlow - 0.15) / 0.85));
+    this.mmtsStripeMat.opacity = lerp(0.82, 0.98, clamp01((palette.windowGlow - 0.15) / 0.85));
 
-    // Subtle emissive lift on vehicles at night so colors remain iconic against dark charcoal streets
-    const nightBoost = clamp01((palette.windowGlow - 0.25) / 0.75);
-    this.metroMat.emissive.setRGB(nightBoost * 0.08, nightBoost * 0.08, nightBoost * 0.09);
-    this.busMat.emissive.setRGB(nightBoost * 0.08, nightBoost * 0.05, nightBoost * 0.03);
-    this.mmtsMat.emissive.setRGB(nightBoost * 0.03, nightBoost * 0.08, nightBoost * 0.09);
-    this.stationMat.emissive.setRGB(nightBoost * 0.1, nightBoost * 0.09, nightBoost * 0.08);
+    // Keep emissive strictly subtle so instance colors (Red/Blue/Green/Saffron/Teal) never wash out to white
+    this.metroMat.emissive.setRGB(nightBoost * 0.04, nightBoost * 0.04, nightBoost * 0.05);
+    this.busMat.emissive.setRGB(0.05 + nightBoost * 0.08, 0.02 + nightBoost * 0.03, 0.01);
+    this.mmtsMat.emissive.setRGB(nightBoost * 0.02, nightBoost * 0.04, nightBoost * 0.05);
+    this.stationMat.emissive.setRGB(nightBoost * 0.06, nightBoost * 0.06, nightBoost * 0.06);
 
     // Headlight glow pools fade smoothly in from golden hour/dusk into night
-    const hlAlpha = clamp01((palette.windowGlow - 0.35) / 0.55) * 0.78;
+    const hlAlpha = clamp01((palette.windowGlow - 0.3) / 0.45) * 0.95;
     this.headlightMat.opacity = hlAlpha;
     this.headlightsMesh.visible = hlAlpha > 0.01;
   }
@@ -538,7 +600,7 @@ export class ThreeOverlay implements CustomLayerInterface {
     map: MaplibreMap,
     isTouch = false
   ): SelectedTarget | null {
-    const hitRadius = isTouch ? 32 : 22;
+    const hitRadius = isTouch ? 38 : 30;
     const hitRadiusSq = hitRadius * hitRadius;
     const container = map.getContainer();
     const width = container.clientWidth || 1;
@@ -584,14 +646,14 @@ export class ThreeOverlay implements CustomLayerInterface {
     if (this.visibility.metro) {
       for (let i = 0; i < this.metroStations.length; i++) {
         const s = this.metroStations[i];
-        testCandidate('station', 'metro', s.id, s.x, s.y + 1.8, s.z);
+        testCandidate('station', 'metro', s.id, s.x, s.y + 0.6, s.z);
       }
     }
 
     if (this.visibility.mmts) {
       for (let i = 0; i < this.mmtsStations.length; i++) {
         const s = this.mmtsStations[i];
-        testCandidate('station', 'mmts', s.id, s.x, s.y + 1.8, s.z);
+        testCandidate('station', 'mmts', s.id, s.x, s.y + 0.6, s.z);
       }
     }
 
@@ -699,12 +761,12 @@ export class ThreeOverlay implements CustomLayerInterface {
     let lineOffsetIdx = 0;
     for (const [routeId, lines] of byRoute.entries()) {
       const hex = resolveMetroLineColor(routeId, this.metroLineColors);
-      const yEps = lineOffsetIdx * 0.04;
+      const yEps = lineOffsetIdx * 0.05;
       const stripeGeom = createRibbonGeometry(
         lines,
-        2.9,
+        4.6,
         METRO_DECK_TOP_M + 0.02 + yEps,
-        METRO_DECK_TOP_M + 0.12 + yEps,
+        METRO_DECK_TOP_M + 0.24 + yEps,
         0
       );
       this.metroInfraGeoms.push(stripeGeom);
@@ -750,9 +812,9 @@ export class ThreeOverlay implements CustomLayerInterface {
 
     const stripeGeom = createRibbonGeometry(
       polylines,
-      2.1,
+      3.4,
       MMTS_RAIL_TOP_M + 0.02,
-      MMTS_RAIL_TOP_M + 0.09,
+      MMTS_RAIL_TOP_M + 0.16,
       0
     );
     this.mmtsInfraGeoms.push(stripeGeom);
@@ -767,14 +829,14 @@ export class ThreeOverlay implements CustomLayerInterface {
     trainLengthScale: number;
     stationScale: number;
   } {
-    // 0 at zoom >= 16.5 (true 1:1 physical meters), 1 at zoom <= 12.2 (city pulse overview)
-    const t = clamp01((16.5 - zoom) / (16.5 - 12.2));
+    // 0 at zoom >= 16.5 (true 1:1 physical meters inside road lanes/tracks), 1 at zoom <= 11.8 (city pulse overview)
+    const t = clamp01((16.5 - zoom) / (16.5 - 11.8));
     const smooth = t * t * (3 - 2 * t);
     return {
-      busScale: lerp(1.0, 2.55, smooth),
-      trainWidthScale: lerp(1.0, 2.25, smooth),
-      trainLengthScale: lerp(1.0, 1.38, smooth),
-      stationScale: lerp(1.0, 2.05, smooth),
+      busScale: lerp(1.0, 5.2, smooth),
+      trainWidthScale: lerp(1.0, 3.8, smooth),
+      trainLengthScale: lerp(1.0, 1.85, smooth),
+      stationScale: lerp(1.0, 2.35, smooth),
     };
   }
 
@@ -853,7 +915,7 @@ export class ThreeOverlay implements CustomLayerInterface {
             this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(cbearing));
             this._scale.set(
               scales.trainWidthScale,
-              lerp(1.0, 1.55, clamp01((scales.trainWidthScale - 1) / 1.25)),
+              lerp(1.0, 2.2, clamp01((scales.trainWidthScale - 1) / 2.8)),
               scales.trainLengthScale
             );
             this._mat.compose(this._pos, this._quat, this._scale);
@@ -906,7 +968,7 @@ export class ThreeOverlay implements CustomLayerInterface {
     // --- TGSRTC live buses ---
     let busIdx = 0;
     if (this.visibility.bus) {
-      const busYScale = lerp(1.0, 2.35, clamp01((scales.busScale - 1) / 1.55));
+      const busYScale = lerp(1.0, 2.8, clamp01((scales.busScale - 1) / 4.2));
       for (let i = 0; i < this.busPoses.length && busIdx < MAX_BUSES; i++) {
         const pose = this.busPoses[i];
         const baseY = pose.altitudeM > 0 ? pose.altitudeM : 0.05;
@@ -959,7 +1021,7 @@ export class ThreeOverlay implements CustomLayerInterface {
             this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(cbearing));
             this._scale.set(
               scales.trainWidthScale,
-              lerp(1.0, 1.55, clamp01((scales.trainWidthScale - 1) / 1.25)),
+              lerp(1.0, 2.2, clamp01((scales.trainWidthScale - 1) / 2.8)),
               scales.trainLengthScale
             );
             this._mat.compose(this._pos, this._quat, this._scale);
