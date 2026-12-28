@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BusFeedResponse,
   BusMetaDataset,
@@ -21,13 +21,16 @@ import { MmtsSim } from './sim/mmtsSim';
 import { buildCityPalette } from './map/themePalette';
 import { MapView } from './map/MapView';
 import { ThreeOverlay } from './three/ThreeOverlay';
-import { createHyderabadLandmarks, LandmarkRig } from './three/landmarks';
+import type { LandmarkRig } from './three/landmarks';
 import { HeaderMark, LightMode } from './ui/HeaderMark';
 import { LayerLedger } from './ui/LayerLedger';
 import { VehiclePanel } from './ui/VehiclePanel';
 import { StationPanel } from './ui/StationPanel';
-import { TripPlanner } from './ui/TripPlanner';
 import type { RouteEndpoint, RouteOption } from './sim/routingTypes';
+
+const TripPlanner = React.lazy(() =>
+  import('./ui/TripPlanner').then((m) => ({ default: m.TripPlanner }))
+);
 
 const BUS_POLL_INTERVAL_MS = 15_000;
 const UI_SYNC_INTERVAL_MS = 500;
@@ -320,10 +323,26 @@ export default function App() {
     const overlay = new ThreeOverlay(initialLight, initialPalette);
     overlayRef.current = overlay;
 
-    const landmarks = createHyderabadLandmarks();
-    landmarks.updateLighting(initialLight.nightFactor);
-    overlay.setLandmarkGroup(landmarks.group);
-    landmarksRef.current = landmarks;
+    // Lazy-load landmark geometry after initial map setup so first paint stays snappy
+    let landmarkTimer = 0;
+    let mountedLandmarks: LandmarkRig | null = null;
+    landmarkTimer = window.setTimeout(() => {
+      import('./three/landmarks')
+        .then(({ createHyderabadLandmarks }) => {
+          if (cancelled) return;
+          const lm = createHyderabadLandmarks();
+          lm.updateLighting(
+            computeLightSolar(new Date(), lightModeRef.current, customLightHourRef.current)
+              .nightFactor
+          );
+          overlay.setLandmarkGroup(lm.group);
+          mountedLandmarks = lm;
+          landmarksRef.current = lm;
+        })
+        .catch(() => {
+          // non-critical
+        });
+    }, 350);
 
     const mapView = new MapView(container, overlay, initialLight, initialPalette, {
       onReady: () => {
@@ -360,35 +379,25 @@ export default function App() {
     });
     mapViewRef.current = mapView;
 
+    let deferredTimer = 0;
     const loadDatasets = async () => {
-      try {
-        const metroData = await fetchMetroOnce();
-        if (!cancelled) {
+      // Immediate light payload: metro.json (~28 KB gz), mmts.json (~29 KB gz), and live buses (~92 KB gz)
+      // Show map and all three moving networks fast before downloading road graph / stop metadata!
+      busSimRef.current = new BusSim(null, null);
+      const busImmediate = pollBusFeed();
+
+      const metroLoad = fetchMetroOnce()
+        .then((metroData) => {
+          if (cancelled) return;
           const metroSim = new MetroSim(metroData);
           metroSimRef.current = metroSim;
           const ms = metroSim.getShapes();
           const mst = metroSim.getStations();
           overlay.setMetroData(ms, mst);
           mapView.setNetworkOverlay({ metroShapes: ms, metroStations: mst });
-          setBootMessage('Loading road & rail networks');
-        }
-      } catch (err) {
-        console.warn('Failed to load metro.json', err);
-      }
-
-      const busLoad = Promise.all([fetchBusRoadsOnce(), fetchBusMetaOnce()])
-        .then(([roadData, metaData]) => {
-          if (cancelled) return;
-          const graph = roadData ? new BusRoadGraph(roadData) : null;
-          busSimRef.current = new BusSim(graph, metaData);
-          void pollBusFeed();
         })
         .catch((err) => {
-          console.warn('Failed to load bus static datasets', err);
-          if (!cancelled) {
-            busSimRef.current = new BusSim(null, null);
-            void pollBusFeed();
-          }
+          console.warn('Failed to load metro.json', err);
         });
 
       const mmtsLoad = fetchMmtsOnce()
@@ -405,8 +414,31 @@ export default function App() {
           console.warn('Failed to load mmts.json', err);
         });
 
-      await Promise.all([busLoad, mmtsLoad]);
+      await Promise.all([metroLoad, mmtsLoad, busImmediate]);
       if (!cancelled) setBootMessage(null);
+
+      // Defer heavy road-snap graph (516 KB gz) + bus route/stop meta (166 KB gz) until after first vehicle render
+      deferredTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        fetchBusMetaOnce()
+          .then((metaData) => {
+            if (!cancelled && metaData && busSimRef.current) {
+              busSimRef.current.attachMeta(metaData);
+            }
+          })
+          .catch(() => {
+            // non-critical
+          });
+        fetchBusRoadsOnce()
+          .then((roadData) => {
+            if (!cancelled && roadData && busSimRef.current) {
+              busSimRef.current.attachRoadGraph(new BusRoadGraph(roadData));
+            }
+          })
+          .catch(() => {
+            // non-critical
+          });
+      }, 900);
     };
 
     const pollBusFeed = async () => {
@@ -674,9 +706,11 @@ export default function App() {
       cancelled = true;
       cancelAnimationFrame(rafId);
       window.clearInterval(busPollTimer);
+      window.clearTimeout(landmarkTimer);
+      window.clearTimeout(deferredTimer);
       delete window.__hyd;
       overlay.setLandmarkGroup(null);
-      landmarks.dispose();
+      if (mountedLandmarks) mountedLandmarks.dispose();
       landmarksRef.current = null;
       mapView.destroy();
       mapViewRef.current = null;
@@ -773,20 +807,44 @@ export default function App() {
         onChangeLightMode={handleChangeLightMode}
       />
 
-      <TripPlanner
-        open={plannerOpen}
-        onToggleOpen={setPlannerOpen}
-        realIstSeconds={realSolar.istSeconds}
-        realDayOfWeek={realSolar.istDayOfWeek}
-        pickMapMode={pickMapMode}
-        onSetPickMapMode={setPickMapMode}
-        pickedEndpoint={pickedEndpoint}
-        activeRoute={activeRoute}
-        onSelectRoute={handleSelectRoute}
-        liveBusLegIds={liveBusLegIds}
-        onSearchVehicles={handleSearchVehicles}
-        onSelectVehicleMatch={handleSelectVehicleMatch}
-      />
+      {!plannerOpen ? (
+        <div className="planner-launcher">
+          <button
+            type="button"
+            className="planner-launch-btn"
+            onClick={() => setPlannerOpen(true)}
+            aria-expanded={false}
+          >
+            Search · Directions
+          </button>
+          {activeRoute && (
+            <button
+              type="button"
+              className="planner-clear-chip"
+              onClick={() => handleSelectRoute(null)}
+            >
+              Clear route
+            </button>
+          )}
+        </div>
+      ) : (
+        <Suspense fallback={null}>
+          <TripPlanner
+            open={plannerOpen}
+            onToggleOpen={setPlannerOpen}
+            realIstSeconds={realSolar.istSeconds}
+            realDayOfWeek={realSolar.istDayOfWeek}
+            pickMapMode={pickMapMode}
+            onSetPickMapMode={setPickMapMode}
+            pickedEndpoint={pickedEndpoint}
+            activeRoute={activeRoute}
+            onSelectRoute={handleSelectRoute}
+            liveBusLegIds={liveBusLegIds}
+            onSearchVehicles={handleSearchVehicles}
+            onSelectVehicleMatch={handleSelectVehicleMatch}
+          />
+        </Suspense>
+      )}
 
       {bootMessage && <div className="boot-status">{bootMessage}</div>}
       {showPerf && perfFps !== null && (

@@ -19,5 +19,14 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2022',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          maplibre: ['maplibre-gl'],
+          three: ['three'],
+        },
+      },
+    },
   },
 });
