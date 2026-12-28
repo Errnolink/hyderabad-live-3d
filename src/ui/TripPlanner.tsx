@@ -280,9 +280,22 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     if (!q) return;
 
     // 1. Check direct vehicle plate or route number search first
+    const looksLikeVehicleOrRoute =
+      /^(find\s+)?(bus|route)\s+/i.test(q) ||
+      (/^[A-Za-z0-9/]{1,14}$/.test(q) && /\d/.test(q) && !/\bto\b/i.test(q));
     const directVeh = onSearchVehicles(q);
-    if (directVeh && (directVeh.matches.length > 0 || directVeh.knownRouteName)) {
-      setVehicleResult(directVeh);
+    if (
+      directVeh &&
+      (directVeh.matches.length > 0 || directVeh.knownRouteName || looksLikeVehicleOrRoute)
+    ) {
+      setVehicleResult(
+        directVeh.matches.length === 0 && !directVeh.knownRouteName && looksLikeVehicleOrRoute
+          ? {
+              ...directVeh,
+              noLiveMatchMessage: `No live bus is reporting "${directVeh.query}" right now (most TGSRTC buses omit route IDs in the live feed).`,
+            }
+          : directVeh
+      );
       setRouteResp(null);
       setAskNote(null);
       onSelectRoute(null);
