@@ -251,6 +251,8 @@ export class MapView {
           } else if (id === 'building') {
             this.map.setPaintProperty(id, 'fill-color', palette.buildingLow);
             this.map.setPaintProperty(id, 'fill-outline-color', palette.roadCasing);
+          } else if (id === 'road_area_pattern') {
+            this.map.setPaintProperty(id, 'fill-opacity', palette.isDarkUi ? 0 : 0.35);
           } else if (
             id.includes('aeroway') ||
             id.includes('road_area')

@@ -15,7 +15,7 @@ const RAD2DEG = 180 / Math.PI;
 const M_PER_DEG_LAT = 110675.0;
 const M_PER_DEG_LNG = 111319.49 * Math.cos(17.4 * DEG2RAD);
 
-const MMTS_COLOR = '#1F7A8C'; // cobalt-teal
+const MMTS_COLOR = '#35D0E0'; // bright coastal-cyan so 4-car trains pop against slate-teal rails
 const MMTS_ALTITUDE_M = 0.2;
 const CAR_COUNT = 4;
 const CAR_SPACING_M = 16;

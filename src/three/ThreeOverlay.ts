@@ -231,9 +231,9 @@ export class ThreeOverlay implements CustomLayerInterface {
       opacity: 0.72,
     });
     this.mmtsStripeMat = new THREE.MeshBasicMaterial({
-      color: 0x1f7a8c,
+      color: 0x165563,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1020,8 +1020,8 @@ export class ThreeOverlay implements CustomLayerInterface {
             this._pos.set(lx, baseY, lz);
             this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(cbearing));
             this._scale.set(
-              scales.trainWidthScale,
-              lerp(1.0, 2.2, clamp01((scales.trainWidthScale - 1) / 2.8)),
+              scales.trainWidthScale * 1.15,
+              lerp(1.1, 2.35, clamp01((scales.trainWidthScale - 1) / 2.8)),
               scales.trainLengthScale
             );
             this._mat.compose(this._pos, this._quat, this._scale);
