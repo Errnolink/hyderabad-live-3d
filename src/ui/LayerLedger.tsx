@@ -6,6 +6,8 @@ interface LayerLedgerProps {
   onToggle: (kind: keyof LayerVisibility) => void;
   counts: { metro: number; bus: number; busMoving: number; mmts: number };
   busFeedDown: boolean;
+  busFeedRecorded?: boolean;
+  busFeedRecordedAt?: string;
   busFeedError?: string;
   busFeedAgeSec?: number | null;
   busFeedLoading: boolean;
@@ -17,6 +19,8 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
   onToggle,
   counts,
   busFeedDown,
+  busFeedRecorded,
+  busFeedRecordedAt,
   busFeedError,
   busFeedAgeSec,
   busFeedLoading,
@@ -33,8 +37,9 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
         <div className="feed-alert" role="status" aria-live="polite">
           <span className="feed-alert-dot" aria-hidden="true" />
           <span className="feed-alert-text">
-            Live bus feed unavailable
-            {busFeedError ? ` · ${busFeedError}` : ''}
+            {busFeedRecorded
+              ? `Live feed down · Recorded ${busFeedRecordedAt || 'backup'} (not live)`
+              : `Live bus feed unavailable${busFeedError ? ` · ${busFeedError}` : ''}`}
           </span>
         </div>
       )}
@@ -73,7 +78,7 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
           <span className="swatch swatch-bus" aria-hidden="true" />
           <span className="ledger-name">Buses</span>
           <span className="ledger-count">
-            {busFeedDown
+            {busFeedDown && !busFeedRecorded
               ? '—'
               : busFeedLoading && counts.bus === 0
                 ? '…'
@@ -81,13 +86,17 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
           </span>
           <span className="ledger-meta">
             <span className="meta-desktop">
-              {busFeedDown
-                ? 'Offline'
-                : busFeedAgeSec !== null && busFeedAgeSec !== undefined
-                  ? `Live · ${Math.max(0, Math.round(busFeedAgeSec / 60))}m`
-                  : 'Live'}
+              {busFeedRecorded
+                ? 'Recorded'
+                : busFeedDown
+                  ? 'Offline'
+                  : busFeedAgeSec !== null && busFeedAgeSec !== undefined
+                    ? `Live · ${Math.max(0, Math.round(busFeedAgeSec / 60))}m`
+                    : 'Live'}
             </span>
-            <span className="meta-phone">{busFeedDown ? 'offline' : 'live'}</span>
+            <span className="meta-phone">
+              {busFeedRecorded ? 'recorded' : busFeedDown ? 'offline' : 'live'}
+            </span>
           </span>
         </button>
 

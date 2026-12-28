@@ -1,6 +1,6 @@
 export type TransitKind = 'metro' | 'bus' | 'mmts';
 
-export type DataSourceKind = 'live-gps' | 'metro-timetable' | 'mmts-2019';
+export type DataSourceKind = 'live-gps' | 'recorded-gps' | 'metro-timetable' | 'mmts-2019';
 
 export type SolarPhase = 'dawn' | 'day' | 'golden' | 'dusk' | 'night';
 
@@ -123,6 +123,8 @@ export interface BusFeedResponse {
   ok: boolean;
   error?: string;
   stale?: boolean;
+  recorded?: boolean;
+  recordedAt?: string;
   cached?: boolean;
   feedTimestamp: number;
   fetchedAt: number;

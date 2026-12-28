@@ -144,6 +144,8 @@ export default function App() {
   const [bootMessage, setBootMessage] = useState<string | null>('Loading city networks');
 
   const [busFeedDown, setBusFeedDown] = useState(false);
+  const [busFeedRecorded, setBusFeedRecorded] = useState(false);
+  const [busFeedRecordedAt, setBusFeedRecordedAt] = useState<string | undefined>();
   const [busFeedError, setBusFeedError] = useState<string | undefined>();
   const [busFeedAgeSec, setBusFeedAgeSec] = useState<number | null>(null);
   const [busFeedLoading, setBusFeedLoading] = useState(true);
@@ -420,12 +422,16 @@ export default function App() {
         setBusFeedLoading(false);
         if (!data.ok) {
           setBusFeedDown(true);
+          setBusFeedRecorded(Boolean(data.recorded));
+          setBusFeedRecordedAt(data.recordedAt);
           setBusFeedError(data.error || 'Upstream unreachable');
           if (busSimRef.current && Array.isArray(data.vehicles) && data.vehicles.length > 0) {
             busSimRef.current.applyFeed(data, Date.now());
           }
         } else {
           setBusFeedDown(false);
+          setBusFeedRecorded(false);
+          setBusFeedRecordedAt(undefined);
           setBusFeedError(undefined);
           if (busSimRef.current) {
             busSimRef.current.applyFeed(data, Date.now());
@@ -797,6 +803,8 @@ export default function App() {
         onToggle={handleToggleLayer}
         counts={counts}
         busFeedDown={busFeedDown}
+        busFeedRecorded={busFeedRecorded}
+        busFeedRecordedAt={busFeedRecordedAt}
         busFeedError={busFeedError}
         busFeedAgeSec={busFeedAgeSec}
         busFeedLoading={busFeedLoading}

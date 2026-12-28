@@ -26,7 +26,7 @@ export const VehiclePanel: React.FC<VehiclePanelProps> = ({
       ? vehicle.stale
         ? 'source-stale'
         : 'source-live'
-      : vehicle.source === 'mmts-2019'
+      : vehicle.source === 'mmts-2019' || vehicle.source === 'recorded-gps'
         ? 'source-legacy'
         : 'source-sched';
 

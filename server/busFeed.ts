@@ -1,4 +1,42 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { BusFeedRecord, BusFeedResponse } from '../src/sim/types';
+
+interface RecordedBusFrame {
+  feedTs: number;
+  vehicles: Array<[string, number, number, number, number, number, string, string, string, number]>;
+}
+
+interface RecordedBusFile {
+  recordedAtEpochSec: number;
+  recordedAt: string;
+  intervalSec: number;
+  frames: RecordedBusFrame[];
+}
+
+let cachedRecorded: RecordedBusFile | null | undefined;
+function loadRecordedBackup(): RecordedBusFile | null {
+  if (cachedRecorded !== undefined) return cachedRecorded;
+  const candidates = [
+    path.resolve(__dirname, '..', 'data', 'bus-recorded.json'),
+    path.resolve(process.cwd(), 'data', 'bus-recorded.json'),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as RecordedBusFile;
+        if (Array.isArray(parsed.frames) && parsed.frames.length > 0) {
+          cachedRecorded = parsed;
+          return parsed;
+        }
+      }
+    } catch {
+      // keep trying
+    }
+  }
+  cachedRecorded = null;
+  return null;
+}
 
 export const DEFAULT_BUS_FEED_URL =
   'https://maps.reclaim.city/tgsrtc/rt/vehicle_positions.pb';
@@ -625,6 +663,48 @@ export class BusFeedService {
         movingCount: this.lastGood.movingCount,
         routeTaggedCount: this.lastGood.routeTaggedCount,
         vehicles: this.lastGood.vehicles,
+      };
+    }
+
+    // Dead feed with no fresh live snapshot: play recorded real backup snapshots (NEVER marked live!)
+    const backup = loadRecordedBackup();
+    if (backup) {
+      const stepSec = Math.max(8, backup.intervalSec || 16);
+      const frameIdx = Math.floor(now / (stepSec * 1000)) % backup.frames.length;
+      const frame = backup.frames[frameIdx];
+      let movingCount = 0;
+      let routeTaggedCount = 0;
+      const vehicles: BusFeedRecord[] = frame.vehicles.map((t) => {
+        const moving = t[9] === 1;
+        if (moving) movingCount++;
+        if (t[6]) routeTaggedCount++;
+        return {
+          id: t[0],
+          lat: t[1],
+          lng: t[2],
+          bearing: t[3],
+          speed: t[4],
+          ts: frame.feedTs - t[5],
+          ageSec: t[5],
+          routeId: t[6] || undefined,
+          stopId: t[7] || undefined,
+          label: t[8] || undefined,
+          moving,
+        };
+      });
+      return {
+        ok: false,
+        stale: false,
+        recorded: true,
+        recordedAt: backup.recordedAt,
+        cached: true,
+        error: this.lastError ?? 'Live bus feed unavailable',
+        feedTimestamp: frame.feedTs,
+        fetchedAt: now,
+        count: vehicles.length,
+        movingCount,
+        routeTaggedCount,
+        vehicles,
       };
     }
 

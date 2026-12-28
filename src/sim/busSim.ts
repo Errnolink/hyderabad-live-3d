@@ -193,6 +193,8 @@ export class BusSim {
   private feedOk = true;
   private feedError: string | null = null;
   private feedStale = false;
+  private feedRecorded = false;
+  private recordedAt: string | undefined;
   private feedTimestamp = 0;
   private lastFetchedAt = 0;
   private medianAgeSec = 0;
@@ -427,6 +429,8 @@ export class BusSim {
     this.feedOk = response.ok;
     this.feedError = response.error ?? null;
     this.feedStale = !!response.stale;
+    this.feedRecorded = !!response.recorded;
+    this.recordedAt = response.recordedAt;
     if (response.feedTimestamp > 0) this.feedTimestamp = response.feedTimestamp;
     this.lastFetchedAt = response.fetchedAt || nowMs;
 
@@ -687,9 +691,12 @@ export class BusSim {
     const ageText = reportAgeSec < 60 ? '<1m ago' : `${Math.floor(reportAgeSec / 60)}m ago`;
 
     const isStale = !this.feedOk || this.feedStale || reportAgeSec > STALE_REPORT_AGE_SEC;
-    const sourceText = !this.feedOk
-      ? `Live GPS · reclaim.city · ${ageText} (feed down)`
-      : `Live GPS · reclaim.city · ${ageText}`;
+    const source = this.feedRecorded ? 'recorded-gps' as const : 'live-gps' as const;
+    const sourceText = this.feedRecorded
+      ? `Recorded · ${this.recordedAt || 'backup'} (not live)`
+      : !this.feedOk
+        ? `Live GPS · reclaim.city · ${ageText} (feed down)`
+        : `Live GPS · reclaim.city · ${ageText}`;
 
     return {
       id: st.id,
@@ -706,7 +713,7 @@ export class BusSim {
       lng: st.displayLng,
       lat: st.displayLat,
       bearing: st.displayBearing,
-      source: 'live-gps',
+      source,
       sourceText,
       reportAgeSec,
       stale: isStale,
@@ -739,26 +746,12 @@ export class BusSim {
 
   /** Lazy attachment helpers for fast throttled-4G startup (map + live buses render first). */
   attachRoadGraph(graph: BusRoadGraph): void {
-    (this as unknown as { graph: BusRoadGraph | null }).graph = graph;
+    this.setGraph(graph);
   }
 
   attachMeta(meta: BusMetaDataset): void {
-    (this as unknown as { meta: BusMetaDataset | null }).meta = meta;
-    // Rebuild nearest-stop index when meta arrives
-    const idxMap = (this as unknown as { stopGrid: Map<string, number[]> }).stopGrid;
-    if (idxMap && meta.cityStops) {
-      idxMap.clear();
-      for (let i = 0; i < meta.cityStops.length; i++) {
-        const [, lat, lng] = meta.cityStops[i];
-        const key = `${Math.floor(lat / STOP_CELL_DEG)},${Math.floor(lng / STOP_CELL_DEG)}`;
-        let arr = idxMap.get(key);
-        if (!arr) {
-          arr = [];
-          idxMap.set(key, arr);
-        }
-        arr.push(i);
-      }
-    }
+    this.meta = meta;
+    this.indexCityStops(meta);
   }
 
   /** Search live buses by registration plate or route number (Step 4). */
