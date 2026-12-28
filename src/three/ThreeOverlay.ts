@@ -270,6 +270,7 @@ export class ThreeOverlay implements CustomLayerInterface {
   private vehiclesDirty = false;
   private stationsDirty = false;
   private nightFactor = 0;
+  private routeDimmed = false;
   private windowGlow = 0.2;
   private lastIsNightPalette = false;
   private lastEmitNightGlow = false;
@@ -702,6 +703,24 @@ export class ThreeOverlay implements CustomLayerInterface {
     }
   }
 
+  public setRouteDimming(dimmed: boolean): void {
+    this.routeDimmed = dimmed;
+    this.updateGlowOpacities();
+    this.map?.triggerRepaint();
+  }
+
+  private updateGlowOpacities(): void {
+    const n = this.nightFactor;
+    const dimMul = this.routeDimmed ? 0.25 : 1.0;
+    const nightGlowAlpha = smoothstep(0.08, 0.72, n) * 1.0 * dimMul;
+    this.nightGlowMat.opacity = nightGlowAlpha;
+    this.nightGlowsMesh.visible = nightGlowAlpha > 0.005;
+
+    const dayHaloAlpha = 0.36 * (1 - n) * dimMul;
+    this.dayHaloMat.opacity = dayHaloAlpha;
+    this.dayHaloMesh.visible = this.visibility.bus && dayHaloAlpha > 0.01;
+  }
+
   public applyLighting(solar: SolarState, palette: CityPalette): void {
     enuDirToLocal(solar.sunDir, this._sunVec);
     // Keep a soft moonlight angle when the sun is far below the horizon so 3D volumes remain crisp
@@ -739,15 +758,8 @@ export class ThreeOverlay implements CustomLayerInterface {
     this.mmtsMat.emissive.setRGB(n * 0.14, n * 0.16, n * 0.18);
     this.stationMat.emissive.setRGB(n * 0.06, n * 0.06, n * 0.06);
 
-    // Smooth incandescent additive night glow halos
-    const nightGlowAlpha = smoothstep(0.08, 0.72, n) * 1.0;
-    this.nightGlowMat.opacity = nightGlowAlpha;
-    this.nightGlowsMesh.visible = nightGlowAlpha > 0.005;
-
-    // Subtle dark daytime contact shadow under moving buses so vermilion pops against limestone roads
-    const dayHaloAlpha = 0.36 * (1 - n);
-    this.dayHaloMat.opacity = dayHaloAlpha;
-    this.dayHaloMesh.visible = this.visibility.bus && dayHaloAlpha > 0.01;
+    // Smooth incandescent additive night glow halos + daytime contact shadows (dimmed when viewing a planned route)
+    this.updateGlowOpacities();
 
     // Headlight glow beams fade in smoothly for close-up dusk/night views
     const hlAlpha = clamp01((palette.windowGlow - 0.3) / 0.45) * 0.9;

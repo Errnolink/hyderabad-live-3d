@@ -736,4 +736,134 @@ export class BusSim {
       movingCount: this.movingCount,
     };
   }
+
+  /** Lazy attachment helpers for fast throttled-4G startup (map + live buses render first). */
+  attachRoadGraph(graph: BusRoadGraph): void {
+    (this as unknown as { graph: BusRoadGraph | null }).graph = graph;
+  }
+
+  attachMeta(meta: BusMetaDataset): void {
+    (this as unknown as { meta: BusMetaDataset | null }).meta = meta;
+    // Rebuild nearest-stop index when meta arrives
+    const idxMap = (this as unknown as { stopGrid: Map<string, number[]> }).stopGrid;
+    if (idxMap && meta.cityStops) {
+      idxMap.clear();
+      for (let i = 0; i < meta.cityStops.length; i++) {
+        const [, lat, lng] = meta.cityStops[i];
+        const key = `${Math.floor(lat / STOP_CELL_DEG)},${Math.floor(lng / STOP_CELL_DEG)}`;
+        let arr = idxMap.get(key);
+        if (!arr) {
+          arr = [];
+          idxMap.set(key, arr);
+        }
+        arr.push(i);
+      }
+    }
+  }
+
+  /** Search live buses by registration plate or route number (Step 4). */
+  searchLiveVehicles(rawQuery: string, limit = 8): {
+    query: string;
+    matches: Array<{
+      id: string;
+      label: string;
+      routeShort?: string;
+      routeLong?: string;
+      moving: boolean;
+      speedKmh: number;
+      lng: number;
+      lat: number;
+    }>;
+    knownRouteName?: string;
+    noLiveMatchMessage?: string;
+  } {
+    const q = rawQuery.trim().toLowerCase().replace(/^(find\s+)?(bus|route)\s+/i, '').trim();
+    const matches: Array<{
+      id: string;
+      label: string;
+      routeShort?: string;
+      routeLong?: string;
+      moving: boolean;
+      speedKmh: number;
+      lng: number;
+      lat: number;
+      score: number;
+    }> = [];
+
+    for (const st of this.buses.values()) {
+      const rec = st.record;
+      const plate = (rec.label || st.id).toLowerCase();
+      const route = rec.routeId && this.meta ? this.meta.routes[rec.routeId] : undefined;
+      const routeShort = route?.[0] || rec.routeId || '';
+      const routeShortL = routeShort.toLowerCase();
+      const routeLongL = (route?.[1] || '').toLowerCase();
+
+      let score = 0;
+      if (plate === q) score = 100;
+      else if (routeShortL === q) score = 95;
+      else if (plate.includes(q)) score = 75;
+      else if (routeShortL.startsWith(q) && q.length >= 2) score = 65;
+      else if (routeLongL.includes(q) && q.length >= 3) score = 40;
+
+      if (score > 0) {
+        matches.push({
+          id: st.id,
+          label: rec.label || st.id,
+          routeShort: route?.[0],
+          routeLong: route?.[1],
+          moving: st.moving,
+          speedKmh: st.moving ? rec.speed * 3.6 : 0,
+          lng: st.displayLng,
+          lat: st.displayLat,
+          score: score + (st.moving ? 5 : 0),
+        });
+      }
+    }
+
+    matches.sort((a, b) => b.score - a.score);
+    let knownRouteName: string | undefined;
+    if (matches.length === 0 && this.meta && q.length >= 1) {
+      for (const r of Object.values(this.meta.routes)) {
+        if (r[0].toLowerCase() === q) {
+          knownRouteName = r[0];
+          break;
+        }
+      }
+    }
+
+    return {
+      query: q.toUpperCase(),
+      matches: matches.slice(0, limit).map(({ score: _s, ...rest }) => rest),
+      knownRouteName,
+      noLiveMatchMessage:
+        matches.length === 0 && knownRouteName
+          ? `No live bus is reporting route ${knownRouteName} right now (most TGSRTC buses omit route IDs in the live feed).`
+          : matches.length === 0
+            ? `No live bus matches "${rawQuery.trim()}" right now.`
+            : undefined,
+    };
+  }
+
+  /** Find a live bus reporting a matching route near a boarding stop (within maxDistM). */
+  findLiveBusNearStop(routeName: string, lng: number, lat: number, maxDistM = 1600): string | null {
+    const target = routeName.trim().toLowerCase();
+    if (!target) return null;
+    let bestId: string | null = null;
+    let bestDist = maxDistM;
+    for (const st of this.buses.values()) {
+      const rec = st.record;
+      if (!rec.routeId || !this.meta) continue;
+      const r = this.meta.routes[rec.routeId];
+      const short = (r?.[0] || rec.routeId).trim().toLowerCase();
+      if (short !== target && !short.startsWith(target)) continue;
+      const dx = (st.displayLng - lng) * M_PER_DEG_LNG;
+      const dy = (st.displayLat - lat) * M_PER_DEG_LAT;
+      const d = Math.hypot(dx, dy);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = st.id;
+      }
+    }
+    return bestId;
+  }
 }

@@ -26,6 +26,8 @@ import { HeaderMark, LightMode } from './ui/HeaderMark';
 import { LayerLedger } from './ui/LayerLedger';
 import { VehiclePanel } from './ui/VehiclePanel';
 import { StationPanel } from './ui/StationPanel';
+import { TripPlanner } from './ui/TripPlanner';
+import type { RouteEndpoint, RouteOption } from './sim/routingTypes';
 
 const BUS_POLL_INTERVAL_MS = 15_000;
 const UI_SYNC_INTERVAL_MS = 500;
@@ -153,6 +155,18 @@ export default function App() {
     info: StationInfo;
     departures: StationDeparture[];
   } | null>(null);
+
+  const [plannerOpen, setPlannerOpen] = useState(false);
+  const [activeRoute, setActiveRoute] = useState<RouteOption | null>(null);
+  const [pickMapMode, setPickMapMode] = useState<'from' | 'to' | null>(null);
+  const [pickedEndpoint, setPickedEndpoint] = useState<{
+    slot: 'from' | 'to';
+    endpoint: RouteEndpoint;
+    nonce: number;
+  } | null>(null);
+  const [liveBusLegIds, setLiveBusLegIds] = useState<Set<number>>(new Set());
+  const pickNonceRef = useRef(0);
+  const activeRouteRef = useRef<RouteOption | null>(null);
 
   const showPerf =
     typeof window !== 'undefined' &&
@@ -676,6 +690,70 @@ export default function App() {
     }
   }, [selectedVehicle]);
 
+  const handleSelectRoute = useCallback((route: RouteOption | null) => {
+    activeRouteRef.current = route;
+    setActiveRoute(route);
+    mapViewRef.current?.setActiveRoute(route, Boolean(route));
+    if (route) {
+      // Check if any live bus reporting that route is near its boarding stop
+      const ids = new Set<number>();
+      if (busSimRef.current) {
+        route.legs.forEach((leg, idx) => {
+          if (leg.mode === 'bus' && leg.routeName) {
+            const hit = busSimRef.current!.findLiveBusNearStop(
+              leg.routeName,
+              leg.from.lng,
+              leg.from.lat,
+              1600
+            );
+            if (hit) ids.add(idx);
+          }
+        });
+      }
+      setLiveBusLegIds(ids);
+      overlayRef.current?.setRouteDimming(true);
+    } else {
+      setLiveBusLegIds(new Set());
+      overlayRef.current?.setRouteDimming(false);
+    }
+  }, []);
+
+  // Wire map-click coordinate picker mode
+  useEffect(() => {
+    const mv = mapViewRef.current;
+    if (!mv) return;
+    if (!pickMapMode) {
+      mv.setPickCoordHandler(undefined);
+      return;
+    }
+    mv.setPickCoordHandler((lng, lat) => {
+      pickNonceRef.current += 1;
+      setPickedEndpoint({
+        slot: pickMapMode,
+        endpoint: {
+          label: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          lng,
+          lat,
+          kind: 'pin',
+        },
+        nonce: pickNonceRef.current,
+      });
+      setPickMapMode(null);
+    });
+  }, [pickMapMode]);
+
+  const handleSearchVehicles = useCallback((query: string) => {
+    if (!busSimRef.current) return null;
+    return busSimRef.current.searchLiveVehicles(query, 8);
+  }, []);
+
+  const handleSelectVehicleMatch = useCallback(
+    (busId: string) => {
+      selectTarget({ type: 'vehicle', kind: 'bus', id: busId }, true);
+    },
+    [selectTarget]
+  );
+
   const hasSelection = Boolean(selectedVehicle || selectedStation);
 
   return (
@@ -687,6 +765,21 @@ export default function App() {
         lightSolar={lightSolar}
         lightMode={lightMode}
         onChangeLightMode={handleChangeLightMode}
+      />
+
+      <TripPlanner
+        open={plannerOpen}
+        onToggleOpen={setPlannerOpen}
+        realIstSeconds={realSolar.istSeconds}
+        realDayOfWeek={realSolar.istDayOfWeek}
+        pickMapMode={pickMapMode}
+        onSetPickMapMode={setPickMapMode}
+        pickedEndpoint={pickedEndpoint}
+        activeRoute={activeRoute}
+        onSelectRoute={handleSelectRoute}
+        liveBusLegIds={liveBusLegIds}
+        onSearchVehicles={handleSearchVehicles}
+        onSelectVehicleMatch={handleSelectVehicleMatch}
       />
 
       {bootMessage && <div className="boot-status">{bootMessage}</div>}

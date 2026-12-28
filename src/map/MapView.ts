@@ -8,9 +8,11 @@ import { CityPalette } from './themePalette';
 import {
   applyStyleLayerVisibility,
   buildCityStyle,
+  setActiveRouteGeoJson,
   setNetworkGeoJson,
   updateStylePalette,
 } from './cityStyle';
+import type { RouteOption } from '../sim/routingTypes';
 import {
   LayerVisibility,
   MetroShapeData,
@@ -39,6 +41,8 @@ export class MapView {
   private resizeObserver: ResizeObserver | null = null;
   private userZoomOrEase = false;
   private lastVisibility: LayerVisibility = { metro: true, bus: true, mmts: true };
+  private activeRoute: RouteOption | null = null;
+  private onPickCoord?: (lng: number, lat: number) => void;
   private pendingNetwork: {
     metroShapes: MetroShapeData[];
     metroStations: StationInfo[];
@@ -108,7 +112,14 @@ export class MapView {
       this.pointerDownPos = null;
       if (dx * dx + dy * dy <= 36) {
         const rect = canvas.getBoundingClientRect();
-        callbacks.onClick(e.clientX - rect.left, e.clientY - rect.top, pType === 'touch');
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        if (this.onPickCoord) {
+          const ll = this.map.unproject([cx, cy]);
+          this.onPickCoord(ll.lng, ll.lat);
+          return;
+        }
+        callbacks.onClick(cx, cy, pType === 'touch');
       }
     };
     canvas.addEventListener('pointerdown', onPointerDown, { passive: true });
@@ -141,9 +152,12 @@ export class MapView {
       this.flushNetworkGeoJson();
       applyStyleLayerVisibility(this.map, this.lastVisibility.metro, this.lastVisibility.mmts);
       if (!this.map.getLayer(this.overlay.id)) {
-        // Insert 3D vehicles & viaducts below symbol labels so station/place names stay crisp
+        // Insert 3D vehicles & viaducts below symbol labels & route overlay
         const beforeId = this.map.getLayer('place') ? 'place' : undefined;
         this.map.addLayer(this.overlay, beforeId);
+      }
+      if (this.activeRoute) {
+        setActiveRouteGeoJson(this.map, this.activeRoute, this.lastPalette.isDarkUi);
       }
       callbacks.onReady(this.map);
     });
@@ -169,6 +183,49 @@ export class MapView {
       this.pendingNetwork.mmtsShapes,
       this.pendingNetwork.mmtsStations
     );
+  }
+
+  public setPickCoordHandler(cb?: (lng: number, lat: number) => void): void {
+    this.onPickCoord = cb;
+    this.map.getCanvas().style.cursor = cb ? 'crosshair' : '';
+  }
+
+  public setActiveRoute(route: RouteOption | null, shouldFit = true): void {
+    this.activeRoute = route;
+    if (!this.styleReady) return;
+    setActiveRouteGeoJson(this.map, route, this.lastPalette.isDarkUi);
+    if (route && shouldFit) {
+      let minLng = Infinity;
+      let maxLng = -Infinity;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      for (const leg of route.legs) {
+        for (const [lng, lat] of leg.coords) {
+          if (lng < minLng) minLng = lng;
+          if (lng > maxLng) maxLng = lng;
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+        }
+      }
+      if (Number.isFinite(minLng)) {
+        this.userZoomOrEase = true;
+        const isPhone = this.map.getContainer().clientWidth < 680;
+        this.map.fitBounds(
+          [
+            [minLng, minLat],
+            [maxLng, maxLat],
+          ],
+          {
+            padding: isPhone
+              ? { top: 110, bottom: 260, left: 40, right: 40 }
+              : { top: 90, bottom: 90, left: 390, right: 120 },
+            pitch: 50,
+            maxZoom: 15.6,
+            duration: 850,
+          }
+        );
+      }
+    }
   }
 
   public setLayerVisibility(vis: LayerVisibility): void {

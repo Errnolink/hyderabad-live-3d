@@ -10,6 +10,7 @@ import type {
   SolarState,
   StationInfo,
 } from '../sim/types';
+import type { RouteOption } from '../sim/routingTypes';
 import type { CityPalette } from './themePalette';
 
 const FONT = ['Noto Sans Regular'];
@@ -51,6 +52,9 @@ export function buildCityStyle(
       osm: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
       lines: { type: 'geojson', data: EMPTY_FC },
       stations: { type: 'geojson', data: EMPTY_FC },
+      routeTransit: { type: 'geojson', data: EMPTY_FC },
+      routeWalk: { type: 'geojson', data: EMPTY_FC },
+      routeStops: { type: 'geojson', data: EMPTY_FC },
     },
     sky: {
       'sky-color': palette.skyColor,
@@ -270,6 +274,69 @@ export function buildCityStyle(
           'text-halo-width': 1.6,
         },
       },
+      // Active trip planner route layers (always crisp above base city)
+      {
+        id: 'route-walk',
+        type: 'line',
+        source: 'routeWalk',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': isNight ? '#F0EAE0' : '#2C2620',
+          'line-width': 3.2,
+          'line-dasharray': [1.6, 2.2],
+          'line-opacity': 0.92,
+        },
+      },
+      {
+        id: 'route-transit-casing',
+        type: 'line',
+        source: 'routeTransit',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': isNight ? '#080D13' : '#FFFFFF',
+          'line-width': 8.5,
+          'line-opacity': 0.85,
+        },
+      },
+      {
+        id: 'route-transit',
+        type: 'line',
+        source: 'routeTransit',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 5.2,
+          'line-opacity': 1,
+        },
+      },
+      {
+        id: 'route-stops',
+        type: 'circle',
+        source: 'routeStops',
+        paint: {
+          'circle-radius': ['get', 'radius'],
+          'circle-color': isNight ? '#0D141C' : '#FFFFFF',
+          'circle-stroke-color': ['get', 'color'],
+          'circle-stroke-width': 2.6,
+        },
+      },
+      {
+        id: 'route-stop-labels',
+        type: 'symbol',
+        source: 'routeStops',
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-font': FONT,
+          'text-size': 11.5,
+          'text-anchor': 'bottom',
+          'text-offset': [0, -0.7],
+        },
+        paint: {
+          'text-color': isNight ? '#F7F3EA' : '#1E1B18',
+          'text-halo-color': isNight ? '#080D13' : '#F5F1E9',
+          'text-halo-width': 1.8,
+        },
+      },
     ],
   };
 }
@@ -365,6 +432,11 @@ export function updateStylePalette(
   safeLayout('place', 'text-padding', isNight ? 20 : 16);
   safePaint('station-name', 'text-color', palette.stationLabelText);
   safePaint('station-name', 'text-halo-color', palette.labelHalo);
+  safePaint('route-walk', 'line-color', isNight ? '#F0EAE0' : '#2C2620');
+  safePaint('route-transit-casing', 'line-color', isNight ? '#080D13' : '#FFFFFF');
+  safePaint('route-stops', 'circle-color', isNight ? '#0D141C' : '#FFFFFF');
+  safePaint('route-stop-labels', 'text-color', isNight ? '#F7F3EA' : '#1E1B18');
+  safePaint('route-stop-labels', 'text-halo-color', isNight ? '#080D13' : '#F5F1E9');
 }
 
 const METRO_FALLBACK: Record<string, string> = {
@@ -455,6 +527,103 @@ export function setNetworkGeoJson(
       });
     }
     stSrc.setData({ type: 'FeatureCollection', features: stFeatures });
+  }
+}
+
+/** Populate active trip planner route layers and dim base network slightly when a route is selected. */
+export function setActiveRouteGeoJson(
+  map: MaplibreMap,
+  route: RouteOption | null,
+  isNight: boolean
+): void {
+  const walkSrc = map.getSource('routeWalk') as GeoJSONSource | undefined;
+  const transitSrc = map.getSource('routeTransit') as GeoJSONSource | undefined;
+  const stopsSrc = map.getSource('routeStops') as GeoJSONSource | undefined;
+
+  if (!route) {
+    walkSrc?.setData(EMPTY_FC);
+    transitSrc?.setData(EMPTY_FC);
+    stopsSrc?.setData(EMPTY_FC);
+    try {
+      if (map.getLayer('metro-glow')) map.setPaintProperty('metro-glow', 'line-opacity', isNight ? 0.28 : 0.06);
+      if (map.getLayer('mmts-line')) map.setPaintProperty('mmts-line', 'line-opacity', isNight ? 0.42 : 0.68);
+      if (map.getLayer('metro-line')) {
+        map.setPaintProperty('metro-line', 'line-opacity', [
+          'interpolate', ['linear'], ['zoom'], 13.2, isNight ? 0.85 : 0.72, 14.8, 0,
+        ]);
+      }
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  const walkFeatures: Array<{
+    type: 'Feature';
+    properties: Record<string, never>;
+    geometry: { type: 'LineString'; coordinates: Array<[number, number]> };
+  }> = [];
+  const transitFeatures: Array<{
+    type: 'Feature';
+    properties: { color: string; mode: string };
+    geometry: { type: 'LineString'; coordinates: Array<[number, number]> };
+  }> = [];
+  const stopFeatures: Array<{
+    type: 'Feature';
+    properties: { name: string; color: string; radius: number };
+    geometry: { type: 'Point'; coordinates: [number, number] };
+  }> = [];
+
+  for (const leg of route.legs) {
+    if (leg.coords.length >= 2) {
+      if (leg.mode === 'walk') {
+        walkFeatures.push({
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: leg.coords },
+        });
+      } else {
+        transitFeatures.push({
+          type: 'Feature',
+          properties: { color: leg.lineColor, mode: leg.mode },
+          geometry: { type: 'LineString', coordinates: leg.coords },
+        });
+      }
+    }
+    stopFeatures.push({
+      type: 'Feature',
+      properties: {
+        name: leg.from.name,
+        color: leg.mode === 'walk' ? (isNight ? '#F0EAE0' : '#2C2620') : leg.lineColor,
+        radius: 5.5,
+      },
+      geometry: { type: 'Point', coordinates: [leg.from.lng, leg.from.lat] },
+    });
+  }
+  const lastLeg = route.legs[route.legs.length - 1];
+  if (lastLeg) {
+    stopFeatures.push({
+      type: 'Feature',
+      properties: {
+        name: lastLeg.to.name,
+        color: lastLeg.mode === 'walk' ? (isNight ? '#F0EAE0' : '#2C2620') : lastLeg.lineColor,
+        radius: 6.5,
+      },
+      geometry: { type: 'Point', coordinates: [lastLeg.to.lng, lastLeg.to.lat] },
+    });
+  }
+
+  walkSrc?.setData({ type: 'FeatureCollection', features: walkFeatures });
+  transitSrc?.setData({ type: 'FeatureCollection', features: transitFeatures });
+  stopsSrc?.setData({ type: 'FeatureCollection', features: stopFeatures });
+
+  // Dim background rail layers so the chosen journey pops cleanly
+  try {
+    if (map.getLayer('metro-glow')) map.setPaintProperty('metro-glow', 'line-opacity', isNight ? 0.07 : 0.02);
+    if (map.getLayer('mmts-line')) map.setPaintProperty('mmts-line', 'line-opacity', 0.16);
+    if (map.getLayer('metro-line')) map.setPaintProperty('metro-line', 'line-opacity', 0.22);
+  } catch {
+    // ignore
   }
 }
 

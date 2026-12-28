@@ -3,6 +3,9 @@ import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { BusFeedService } from './busFeed';
+import { PlacesService } from './places';
+import { TransitRouter } from './router';
+import { GeminiAskService } from './geminiAsk';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -288,19 +291,38 @@ function startServer(): void {
   const port = parsePort(process.argv.slice(2));
   const distDir = path.resolve(__dirname, '..', 'dist');
   const busFeed = new BusFeedService();
+  const places = new PlacesService();
+  const router = new TransitRouter();
+  const geminiAsk = new GeminiAskService(places, router);
+
+  // Warm routing & places lazily in background right after listening so first user search is <200ms
+  const warmTimer = setTimeout(() => {
+    try {
+      places.search('ameerpet', 1);
+      router.findRoutes({
+        from: { label: 'Ameerpet', lng: 78.44478, lat: 17.43529 },
+        to: { label: 'Ameerpet', lng: 78.44478, lat: 17.43529 },
+        requestedSec: 12 * 3600,
+        dayOfWeek: 1,
+      });
+    } catch {
+      // ignore warm errors
+    }
+  }, 500);
+  warmTimer.unref();
 
   const server = http.createServer((req, res) => {
     const rawUrl = req.url || '/';
-    let pathname: string;
+    let parsedUrl: URL;
     try {
-      const parsed = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-      pathname = parsed.pathname;
+      parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
     } catch {
       res.statusCode = 400;
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res.end('Bad Request');
       return;
     }
+    const pathname = parsedUrl.pathname;
 
     const method = req.method || 'GET';
 
@@ -345,6 +367,138 @@ function startServer(): void {
             vehicles: [],
           });
         });
+      return;
+    }
+
+    if (pathname === '/api/config') {
+      sendJson(req, res, 200, {
+        ok: true,
+        hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+      });
+      return;
+    }
+
+    if (pathname === '/api/places') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        sendJson(req, res, 405, { ok: false, error: 'Method Not Allowed' });
+        return;
+      }
+      const q = parsedUrl.searchParams.get('q') || '';
+      const limit = Math.max(1, Math.min(20, Number(parsedUrl.searchParams.get('limit')) || 8));
+      try {
+        const results = places.search(q, limit);
+        sendJson(req, res, 200, { ok: true, results }, true);
+      } catch (err) {
+        sendJson(req, res, 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Places search failed',
+          results: [],
+        });
+      }
+      return;
+    }
+
+    if (pathname === '/api/route') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        sendJson(req, res, 405, { ok: false, error: 'Method Not Allowed' });
+        return;
+      }
+      const sp = parsedUrl.searchParams;
+      const fromLng = Number(sp.get('fromLng'));
+      const fromLat = Number(sp.get('fromLat'));
+      const toLng = Number(sp.get('toLng'));
+      const toLat = Number(sp.get('toLat'));
+      if (
+        !Number.isFinite(fromLng) ||
+        !Number.isFinite(fromLat) ||
+        !Number.isFinite(toLng) ||
+        !Number.isFinite(toLat)
+      ) {
+        sendJson(req, res, 400, { ok: false, error: 'Invalid from/to coordinates' });
+        return;
+      }
+      const timeMode = sp.get('timeMode') === 'arriveBy' ? 'arriveBy' : 'departAt';
+      const requestedSec = Number.isFinite(Number(sp.get('sec')))
+        ? Number(sp.get('sec'))
+        : 9 * 3600;
+      const dayOfWeek = Number.isFinite(Number(sp.get('day')))
+        ? ((Number(sp.get('day')) % 7) + 7) % 7
+        : 1;
+      try {
+        const result = router.findRoutes({
+          from: {
+            label: sp.get('fromName') || 'Origin',
+            lng: fromLng,
+            lat: fromLat,
+          },
+          to: {
+            label: sp.get('toName') || 'Destination',
+            lng: toLng,
+            lat: toLat,
+          },
+          timeMode,
+          requestedSec,
+          dayOfWeek,
+        });
+        sendJson(req, res, 200, result, true);
+      } catch (err) {
+        sendJson(req, res, 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Route search failed',
+        });
+      }
+      return;
+    }
+
+    if (pathname === '/api/ask') {
+      if (method !== 'POST') {
+        sendJson(req, res, 405, { ok: false, error: 'Method Not Allowed' });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      let aborted = false;
+      req.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > 8192) {
+          aborted = true;
+          sendJson(req, res, 413, { ok: false, error: 'Request too large' });
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (aborted) return;
+        let body: { query?: string; istSeconds?: number; dayOfWeek?: number } = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          sendJson(req, res, 400, { ok: false, error: 'Invalid JSON body' });
+          return;
+        }
+        const fwd = req.headers['x-forwarded-for'];
+        const clientIp =
+          (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim() ||
+          req.socket.remoteAddress ||
+          'unknown';
+        geminiAsk
+          .ask({
+            query: String(body.query || ''),
+            ip: clientIp,
+            istSec: Number.isFinite(body.istSeconds) ? Number(body.istSeconds) : 9 * 3600,
+            dayOfWeek: Number.isFinite(body.dayOfWeek) ? Number(body.dayOfWeek) : 1,
+          })
+          .then((result) => {
+            sendJson(req, res, result.rateLimited ? 429 : 200, result, true);
+          })
+          .catch((err: unknown) => {
+            sendJson(req, res, 500, {
+              ok: false,
+              error: err instanceof Error ? err.message : 'Search failed',
+            });
+          });
+      });
       return;
     }
 
