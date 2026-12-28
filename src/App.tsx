@@ -22,11 +22,10 @@ import { buildCityPalette } from './map/themePalette';
 import { MapView } from './map/MapView';
 import { ThreeOverlay } from './three/ThreeOverlay';
 import type { LandmarkRig } from './three/landmarks';
-import { HeaderMark, LightMode } from './ui/HeaderMark';
-import { LayerLedger } from './ui/LayerLedger';
 import { VehiclePanel } from './ui/VehiclePanel';
 import { StationPanel } from './ui/StationPanel';
-import type { RouteEndpoint, RouteOption } from './sim/routingTypes';
+import { CinemaOpening, LightMode } from './ui/CinemaOpening';
+import type { RouteEndpoint, RouteOption, RouteResponse } from './sim/routingTypes';
 
 const TripPlanner = React.lazy(() =>
   import('./ui/TripPlanner').then((m) => ({ default: m.TripPlanner }))
@@ -163,6 +162,9 @@ export default function App() {
 
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [activeRoute, setActiveRoute] = useState<RouteOption | null>(null);
+  const [activeTripResp, setActiveTripResp] = useState<RouteResponse | null>(null);
+  const [savedQuery, setSavedQuery] = useState('');
+  const [openEditorSignal, setOpenEditorSignal] = useState(0);
   const [pickMapMode, setPickMapMode] = useState<'from' | 'to' | null>(null);
   const [pickedEndpoint, setPickedEndpoint] = useState<{
     slot: 'from' | 'to';
@@ -170,9 +172,9 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const [liveBusLegIds, setLiveBusLegIds] = useState<Set<number>>(new Set());
-  const [hasMobileRouteSheet, setHasMobileRouteSheet] = useState(false);
   const pickNonceRef = useRef(0);
   const activeRouteRef = useRef<RouteOption | null>(null);
+  const savedCameraRef = useRef<{ center: [number, number]; zoom: number; pitch: number; bearing: number } | null>(null);
 
   const showPerf =
     typeof window !== 'undefined' &&
@@ -796,44 +798,79 @@ export default function App() {
     [selectTarget]
   );
 
+  const handleTripLoaded = useCallback(
+    (resp: RouteResponse, _from: RouteEndpoint, _to: RouteEndpoint, query: string) => {
+      const m = mapViewRef.current?.map;
+      if (m && !savedCameraRef.current) {
+        const c = m.getCenter();
+        savedCameraRef.current = {
+          center: [c.lng, c.lat],
+          zoom: m.getZoom(),
+          pitch: m.getPitch(),
+          bearing: m.getBearing(),
+        };
+      }
+      setSavedQuery(query);
+      setActiveTripResp(resp);
+      setPlannerOpen(true);
+      if (resp.options && resp.options.length > 0) {
+        handleSelectRoute(resp.options[0]);
+      } else {
+        handleSelectRoute(null);
+      }
+    },
+    [handleSelectRoute]
+  );
+
   const hasSelection = Boolean(selectedVehicle || selectedStation);
+  const showOpening = !hasSelection && !activeRoute && !activeTripResp && !plannerOpen;
 
   return (
     <main className="app-shell">
       <div ref={containerRef} className="map-container" />
 
-      <HeaderMark
+      <CinemaOpening
+        visible={showOpening}
         realSolar={realSolar}
         lightSolar={lightSolar}
         lightMode={lightMode}
         onChangeLightMode={handleChangeLightMode}
+        visibility={visibility}
+        onToggleLayer={handleToggleLayer}
+        counts={counts}
+        busFeedDown={busFeedDown}
+        busFeedRecorded={busFeedRecorded}
+        busFeedRecordedAt={busFeedRecordedAt}
+        busFeedAgeSec={busFeedAgeSec}
+        busFeedLoading={busFeedLoading}
+        bootMessage={bootMessage}
+        onSearchVehicles={handleSearchVehicles}
+        onSelectVehicleMatch={handleSelectVehicleMatch}
+        onTripLoaded={handleTripLoaded}
+        pickMapMode={pickMapMode}
+        onSetPickMapMode={setPickMapMode}
+        pickedEndpoint={pickedEndpoint}
+        savedQuery={savedQuery}
+        onSavedQueryChange={setSavedQuery}
+        openEditorSignal={openEditorSignal}
       />
 
-      {!plannerOpen ? (
-        <div className="planner-launcher">
-          <button
-            type="button"
-            className="planner-launch-btn"
-            onClick={() => setPlannerOpen(true)}
-            aria-expanded={false}
-          >
-            Search · Directions
-          </button>
-          {activeRoute && (
-            <button
-              type="button"
-              className="planner-clear-chip"
-              onClick={() => handleSelectRoute(null)}
-            >
-              Clear route
-            </button>
-          )}
-        </div>
-      ) : (
+      {plannerOpen && (
         <Suspense fallback={null}>
           <TripPlanner
             open={plannerOpen}
-            onToggleOpen={setPlannerOpen}
+            onToggleOpen={(next) => {
+              setPlannerOpen(next);
+              if (!next) {
+                setActiveTripResp(null);
+                handleSelectRoute(null);
+                const cam = savedCameraRef.current;
+                savedCameraRef.current = null;
+                if (cam && mapViewRef.current) {
+                  mapViewRef.current.map.easeTo({ ...cam, duration: 650 });
+                }
+              }
+            }}
             realIstSeconds={realSolar.istSeconds}
             realDayOfWeek={realSolar.istDayOfWeek}
             pickMapMode={pickMapMode}
@@ -844,12 +881,11 @@ export default function App() {
             liveBusLegIds={liveBusLegIds}
             onSearchVehicles={handleSearchVehicles}
             onSelectVehicleMatch={handleSelectVehicleMatch}
-            onRouteResultsChange={setHasMobileRouteSheet}
+            onRouteResultsChange={() => {}}
           />
         </Suspense>
       )}
 
-      {bootMessage && <div className="boot-status">{bootMessage}</div>}
       {showPerf && perfFps !== null && (
         <div
           className="boot-status"
@@ -858,19 +894,6 @@ export default function App() {
           {perfFps} FPS
         </div>
       )}
-
-      <LayerLedger
-        visibility={visibility}
-        onToggle={handleToggleLayer}
-        counts={counts}
-        busFeedDown={busFeedDown}
-        busFeedRecorded={busFeedRecorded}
-        busFeedRecordedAt={busFeedRecordedAt}
-        busFeedError={busFeedError}
-        busFeedAgeSec={busFeedAgeSec}
-        busFeedLoading={busFeedLoading}
-        hasSelection={hasSelection || (plannerOpen && hasMobileRouteSheet)}
-      />
 
       {selection?.type === 'vehicle' && selectedVehicle && (
         <VehiclePanel
@@ -888,6 +911,20 @@ export default function App() {
           onClose={clearSelection}
         />
       )}
+
+      <footer className="cinema-footer">
+        <a href="https://reclaim.city" target="_blank" rel="noreferrer">
+          reclaim.city (ODbL)
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+          OpenStreetMap
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="https://openfreemap.org" target="_blank" rel="noreferrer">
+          OpenFreeMap
+        </a>
+      </footer>
     </main>
   );
 }
