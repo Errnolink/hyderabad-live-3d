@@ -5,8 +5,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '0.0.0.0',
-    port: 4000,
+    // AI Studio's preview only looks at port 3000 and reaches it through its own host name.
+    port: 3000,
     strictPort: true,
+    allowedHosts: true,
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:4001',

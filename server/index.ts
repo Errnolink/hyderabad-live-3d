@@ -63,7 +63,7 @@ function parsePort(argv: string[]): number {
     }
   }
 
-  return 4000;
+  return 3000;
 }
 
 function acceptsGzip(req: http.IncomingMessage): boolean {

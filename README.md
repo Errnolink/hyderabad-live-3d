@@ -14,7 +14,7 @@ Needs Node.js 22 or newer. No API key.
 
 ```sh
 npm install
-npm run dev      # http://localhost:4000
+npm run dev      # http://localhost:3000
 ```
 
 For production: `npm run build`, then `npm start`. The server listens on `PORT`.

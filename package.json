@@ -4,7 +4,7 @@
   "private": true,
   "description": "Live 3D public transport map of Hyderabad (TGSRTC buses, Hyderabad Metro, MMTS)",
   "scripts": {
-    "dev": "node scripts/build-server.mjs && concurrently -k -n api,web \"node dist-server/index.cjs --port 4001\" \"vite --port 4000\"",
+    "dev": "node scripts/build-server.mjs && concurrently -k -n api,web \"node dist-server/index.cjs --port 4001\" \"vite --port 3000\"",
     "build": "vite build && node scripts/build-server.mjs",
     "build:client": "vite build",
     "build:server": "node scripts/build-server.mjs",
