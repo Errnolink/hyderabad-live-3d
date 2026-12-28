@@ -5,6 +5,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import './cinema.css';
 import './trip.css';
+import './follow.css';
 import App from './App';
 
 const rootEl = document.getElementById('root');

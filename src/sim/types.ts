@@ -67,6 +67,10 @@ export interface VehicleDetails {
   reportAgeSec?: number;
   /** Stale live warning flag */
   stale?: boolean;
+  /** Up to 3 upcoming stops for scheduled rail services */
+  onwardStops?: Array<{ name: string; nameTe?: string; etaMin: number }>;
+  /** True when live bus feed explicitly reported a route id */
+  hasReportedRoute?: boolean;
 }
 
 export interface StationInfo {

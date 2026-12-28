@@ -491,6 +491,16 @@ export class MmtsSim {
 
     const nextStopId = trip.stopIds[ev.nextStopIdx];
     const nextStation = nextStopId ? this.stationMap.get(nextStopId) : undefined;
+    const onwardStops: Array<{ name: string; nameTe?: string; etaMin: number }> = [];
+    for (let i = ev.nextStopIdx; i < trip.stopIds.length && onwardStops.length < 3; i++) {
+      const st = this.stationMap.get(trip.stopIds[i]);
+      if (!st) continue;
+      const deltaSec = Math.max(0, ev.nextStopEtaSec + (trip.arrSecs[i] - trip.arrSecs[ev.nextStopIdx]));
+      onwardStops.push({
+        name: st.name,
+        etaMin: Math.max(0, Math.round(deltaSec / 60)),
+      });
+    }
 
     return {
       id: trip.id,
@@ -510,6 +520,7 @@ export class MmtsSim {
       bearing: samp.bearing,
       source: 'mmts-2019',
       sourceText: SOURCE_TEXT,
+      onwardStops,
     };
   }
 

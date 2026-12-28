@@ -22,10 +22,9 @@ import { buildCityPalette } from './map/themePalette';
 import { MapView } from './map/MapView';
 import { ThreeOverlay } from './three/ThreeOverlay';
 import type { LandmarkRig } from './three/landmarks';
-import { VehiclePanel } from './ui/VehiclePanel';
-import { StationPanel } from './ui/StationPanel';
 import { CinemaOpening, LightMode } from './ui/CinemaOpening';
 import { CinemaTrip } from './ui/CinemaTrip';
+import { CinemaFollow } from './ui/CinemaFollow';
 import type { RouteEndpoint, RouteOption, RouteResponse } from './sim/routingTypes';
 
 const TripPlanner = React.lazy(() =>
@@ -983,22 +982,17 @@ export default function App() {
         </div>
       )}
 
-      {selection?.type === 'vehicle' && selectedVehicle && (
-        <VehiclePanel
-          vehicle={selectedVehicle}
+      {(selection?.type === 'vehicle' && selectedVehicle) || (selection?.type === 'station' && selectedStation) ? (
+        <CinemaFollow
+          map={mapViewRef.current?.map ?? null}
+          vehicle={selection.type === 'vehicle' ? selectedVehicle : null}
+          station={selection.type === 'station' ? selectedStation : null}
           following={following}
           onClose={clearSelection}
           onResumeFollow={handleResumeFollow}
+          isNight={lightSolar.nightFactor >= 0.45}
         />
-      )}
-
-      {selection?.type === 'station' && selectedStation && (
-        <StationPanel
-          station={selectedStation.info}
-          departures={selectedStation.departures}
-          onClose={clearSelection}
-        />
-      )}
+      ) : null}
 
       <footer className="cinema-footer">
         <a href="https://reclaim.city" target="_blank" rel="noreferrer">

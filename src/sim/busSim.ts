@@ -679,12 +679,12 @@ export class BusSim {
     const label = route ? route[0] : rec.label || rec.id;
     const sublabel = route ? route[1] : rec.label ? 'TGSRTC bus' : undefined;
 
+    // Honesty rule: only report next stop or route when the live feed provides it.
     let nextStop: string | undefined;
     if (rec.stopId && this.meta?.stops?.[rec.stopId]) {
       nextStop = this.meta.stops[rec.stopId][0];
-    } else {
-      nextStop = this.findNearestCityStop(st.displayLng, st.displayLat);
     }
+    const hasReportedRoute = Boolean(rec.routeId && (route || rec.routeId));
 
     const elapsedSinceRecvSec = Math.max(0, (nowMs - st.lastReceivedMs) / 1000);
     const reportAgeSec = Math.round(Math.max(0, rec.ageSec + elapsedSinceRecvSec));
@@ -717,6 +717,7 @@ export class BusSim {
       sourceText,
       reportAgeSec,
       stale: isStale,
+      hasReportedRoute,
     };
   }
 

@@ -510,6 +510,17 @@ export class MetroSim {
     const line = this.lineMap.get(pat.routeId);
     const nextStopId = pat.stopIds[ev.nextStopIdx];
     const nextStation = nextStopId ? this.stationMap.get(nextStopId) : undefined;
+    const onwardStops: Array<{ name: string; nameTe?: string; etaMin: number }> = [];
+    for (let i = ev.nextStopIdx; i < pat.stopIds.length && onwardStops.length < 3; i++) {
+      const st = this.stationMap.get(pat.stopIds[i]);
+      if (!st) continue;
+      const deltaSec = Math.max(0, ev.nextStopEtaSec + (pat.arrOffsets[i] - pat.arrOffsets[ev.nextStopIdx]));
+      onwardStops.push({
+        name: st.name,
+        nameTe: st.nameTe,
+        etaMin: Math.max(0, Math.round(deltaSec / 60)),
+      });
+    }
 
     return {
       id: trip.id,
@@ -530,6 +541,7 @@ export class MetroSim {
       bearing: samp.bearing,
       source: 'metro-timetable',
       sourceText: SOURCE_TEXT,
+      onwardStops,
     };
   }
 
