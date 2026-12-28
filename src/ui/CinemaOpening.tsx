@@ -115,6 +115,7 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
 }) => {
   const formRef = useRef<HTMLFormElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fromInputRef = useRef<HTMLInputElement | null>(null);
   const lightRef = useRef<HTMLDivElement | null>(null);
   const lastPickedNonceRef = useRef<number>(-1);
   const placeAbortRef = useRef<AbortController | null>(null);
@@ -133,11 +134,34 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
   const [toText, setToText] = useState('');
   const [fromEp, setFromEp] = useState<RouteEndpoint | null>(null);
   const [toEp, setToEp] = useState<RouteEndpoint | null>(null);
+  const toEpRef = useRef<RouteEndpoint | null>(null);
+  toEpRef.current = toEp;
   const [activeSlot, setActiveSlot] = useState<'from' | 'to' | null>(null);
   const [slotSuggestions, setSlotSuggestions] = useState<PlaceResult[]>([]);
   const [timeMode, setTimeMode] = useState<'now' | 'departAt' | 'arriveBy'>('now');
   const [timeValue, setTimeValue] = useState(() => formatClockHHMM(realSolar.istSeconds));
   const [locLoading, setLocLoading] = useState(false);
+
+  const openWithDestination = useCallback((p: PlaceResult) => {
+    const dest: RouteEndpoint = {
+      label: p.name,
+      nameTe: p.nameTe,
+      lng: p.lng,
+      lat: p.lat,
+      kind: p.kind,
+      stopIndices: p.stopIndices,
+    };
+    setToEp(dest);
+    setToText(p.name);
+    setFromEp(null);
+    setFromText('');
+    setActiveSlot('from');
+    setSlotSuggestions([]);
+    setEditorOpen(true);
+    setMatchesOpen(false);
+    setStatusNote('Where are you starting from?');
+    window.setTimeout(() => fromInputRef.current?.focus(), 0);
+  }, []);
 
   const isDayUi = lightSolar.nightFactor < 0.45;
   const lightHour = lightSolar.istSeconds / 3600;
@@ -323,22 +347,24 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
         });
         const data = (await res.json()) as AskResponse;
         if (!data.ok) {
-          // If it looks like one valid place name, prefill From and reveal editor smoothly
-          if (placeMatches.length > 0 && !/\bto\b|నుండి|నుంచి/i.test(q)) {
-            const p = placeMatches[0];
-            setFromEp({
-              label: p.name,
-              nameTe: p.nameTe,
-              lng: p.lng,
-              lat: p.lat,
-              kind: p.kind,
-              stopIndices: p.stopIndices,
-            });
-            setFromText(p.name);
-            setEditorOpen(true);
-            setMatchesOpen(false);
-            setStatusNote('Choose a destination below.');
-            return;
+          // If it looks like a single place name, set it as destination (To) and ask where starting from
+          if (!/\bto\b|నుండి|నుంచి|->|→/i.test(q)) {
+            if (placeMatches.length > 0) {
+              openWithDestination(placeMatches[0]);
+              return;
+            }
+            try {
+              const pRes = await fetch(`/api/places?q=${encodeURIComponent(q)}&limit=1`);
+              if (pRes.ok) {
+                const pData = (await pRes.json()) as { results?: PlaceResult[] };
+                if (Array.isArray(pData.results) && pData.results.length > 0) {
+                  openWithDestination(pData.results[0]);
+                  return;
+                }
+              }
+            } catch {
+              // fall through to generic status note
+            }
           }
           setStatusNote(
             data.error || 'Try "Hitec City to Charminar" or a bus plate like TS08Z0077.'
@@ -401,6 +427,7 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
       onSearchVehicles,
       onSelectVehicleMatch,
       onTripLoaded,
+      openWithDestination,
       placeMatches,
       realSolar.istDayOfWeek,
       realSolar.istSeconds,
@@ -449,6 +476,7 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
     if (slot === 'from') {
       setFromEp(ep);
       setFromText(place.name);
+      if (toEp) setStatusNote(null);
     } else {
       setToEp(ep);
       setToText(place.name);
@@ -475,6 +503,15 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
         if (slot === 'from') {
           setFromEp(ep);
           setFromText('My location');
+          const dest = toEpRef.current;
+          if (dest) {
+            const mode = timeMode === 'arriveBy' ? 'arriveBy' : 'departAt';
+            const sec =
+              timeMode === 'now'
+                ? realSolar.istSeconds
+                : timeInputToSec(timeValue) ?? realSolar.istSeconds;
+            void executeRouteSearch(ep, dest, mode, sec, `My location to ${dest.label}`);
+          }
         } else {
           setToEp(ep);
           setToText('My location');
@@ -717,20 +754,7 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
             <button
               key={p.id}
               type="button"
-              onClick={() => {
-                setFromEp({
-                  label: p.name,
-                  nameTe: p.nameTe,
-                  lng: p.lng,
-                  lat: p.lat,
-                  kind: p.kind,
-                  stopIndices: p.stopIndices,
-                });
-                setFromText(p.name);
-                setEditorOpen(true);
-                setMatchesOpen(false);
-                setStatusNote(null);
-              }}
+              onClick={() => openWithDestination(p)}
             >
               <span>
                 {p.name}
@@ -760,9 +784,10 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
             <div className="editor-row">
               <span className="editor-label">From</span>
               <input
+                ref={fromInputRef}
                 type="text"
                 value={fromText}
-                placeholder="Start station, stop, or Telugu"
+                placeholder="Start place"
                 onFocus={() => setActiveSlot('from')}
                 onChange={(e) => {
                   setFromText(e.target.value);
@@ -771,7 +796,12 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
                   fetchPlaces(e.target.value, true);
                 }}
               />
-              <button type="button" onClick={() => handleMyLocation('from')} disabled={locLoading}>
+              <button
+                type="button"
+                className="editor-here"
+                onClick={() => handleMyLocation('from')}
+                disabled={locLoading}
+              >
                 {locLoading ? '…' : 'Here'}
               </button>
               <button

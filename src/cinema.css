@@ -422,6 +422,13 @@
   color: var(--signal);
 }
 
+.editor-row button.editor-here {
+  color: var(--signal);
+  font-weight: 640;
+  border-bottom: 1.5px solid var(--signal);
+  min-height: 36px;
+}
+
 .editor-suggest {
   display: flex;
   flex-direction: column;
@@ -654,11 +661,18 @@
     height: 18px;
   }
 
+  .clock-wrap {
+    position: static;
+  }
+
   .light-popover {
-    left: auto;
+    left: 0;
     right: 0;
-    top: calc(100% + 8px);
+    top: calc(100% + 14px);
     bottom: auto;
+    min-width: 0;
+    --feather: 20px;
+    --density: 0.94;
   }
 
   .cinema-opening .city h1 {

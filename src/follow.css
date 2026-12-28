@@ -36,6 +36,11 @@
   height: 300px;
 }
 
+.is-station .follow-scrim {
+  margin-top: -175px;
+  height: 350px;
+}
+
 .follow-scrim::before {
   content: '';
   position: absolute;
@@ -50,6 +55,10 @@
     linear-gradient(transparent, #000 68px, #000 calc(100% - 68px), transparent);
   -webkit-mask-composite: source-in;
   pointer-events: none;
+}
+
+.is-station .follow-scrim::before {
+  background: rgb(var(--paper) / 0.92);
 }
 
 .follow-pin {
@@ -88,6 +97,7 @@
   position: absolute;
   z-index: 24;
   pointer-events: none;
+  text-shadow: 0 1px 6px rgb(var(--paper) / 0.85);
 }
 
 .follow-caption header {
@@ -153,6 +163,7 @@
   font-weight: 560;
   color: var(--ink);
   line-height: 1.2;
+  overflow-wrap: break-word;
 }
 
 .follow-onward li::before {
@@ -213,6 +224,11 @@
     height: 245px;
   }
 
+  .is-station .follow-scrim {
+    margin-top: -145px;
+    height: 335px;
+  }
+
   .follow-scrim::before {
     inset: -38px -34px;
     mask-image:
@@ -221,6 +237,10 @@
     -webkit-mask-image:
       linear-gradient(to right, transparent, #000 34px, #000 calc(100% - 34px), transparent),
       linear-gradient(transparent, #000 42px, #000 calc(100% - 42px), transparent);
+  }
+
+  .is-station .follow-scrim::before {
+    background: rgb(var(--paper) / 0.93);
   }
 
   .follow-caption header {

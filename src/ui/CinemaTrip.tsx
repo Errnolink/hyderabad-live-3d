@@ -59,6 +59,43 @@ function rectsOverlap(a: Rect, b: Rect, pad = 6): boolean {
   );
 }
 
+function segmentsIntersect(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number
+): boolean {
+  // Ignore near-shared endpoints so leader lines leaving a stop ring aren't penalized
+  const near = (x1: number, y1: number, x2: number, y2: number) =>
+    Math.hypot(x1 - x2, y1 - y2) < 2;
+  if (near(ax, ay, cx, cy) || near(ax, ay, dx, dy) || near(bx, by, cx, cy) || near(bx, by, dx, dy)) {
+    return false;
+  }
+  const ccw = (x1: number, y1: number, x2: number, y2: number, x3: number, y3: number) =>
+    (y3 - y1) * (x2 - x1) > (y2 - y1) * (x3 - x1);
+  return (
+    ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+    ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy)
+  );
+}
+
+function segmentIntersectsRect(x1: number, y1: number, x2: number, y2: number, r: Rect): boolean {
+  if (Math.max(x1, x2) < r.left || Math.min(x1, x2) > r.right) return false;
+  if (Math.max(y1, y2) < r.top || Math.min(y1, y2) > r.bottom) return false;
+  if (x1 >= r.left && x1 <= r.right && y1 >= r.top && y1 <= r.bottom) return true;
+  if (x2 >= r.left && x2 <= r.right && y2 >= r.top && y2 <= r.bottom) return true;
+  return (
+    segmentsIntersect(x1, y1, x2, y2, r.left, r.top, r.right, r.top) ||
+    segmentsIntersect(x1, y1, x2, y2, r.right, r.top, r.right, r.bottom) ||
+    segmentsIntersect(x1, y1, x2, y2, r.right, r.bottom, r.left, r.bottom) ||
+    segmentsIntersect(x1, y1, x2, y2, r.left, r.bottom, r.left, r.top)
+  );
+}
+
 function modeToClass(leg: RouteLeg): TripStep['modeClass'] {
   if (leg.mode === 'metro') {
     const c = leg.lineColor.toLowerCase();
@@ -367,8 +404,28 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
 
       const margin = isPhone ? 12 : 18;
       const placedLabels: Rect[] = [];
+      const placedLeaders: Array<[number, number, number, number]> = [];
+
+      // Downsample route polyline into screen-space segments so step labels stay beside the route
+      const routeSegs: Array<[number, number, number, number]> = [];
+      for (const leg of activeRoute?.legs ?? []) {
+        const coords = leg.coords;
+        if (!coords || coords.length < 2) continue;
+        const step = Math.max(1, Math.floor(coords.length / 40));
+        let prev = map.project(coords[0]);
+        for (let k = step; k < coords.length; k += step) {
+          const cur = map.project(coords[k]);
+          routeSegs.push([prev.x, prev.y, cur.x, cur.y]);
+          prev = cur;
+        }
+        const last = map.project(coords[coords.length - 1]);
+        if (Math.hypot(last.x - prev.x, last.y - prev.y) > 1) {
+          routeSegs.push([prev.x, prev.y, last.x, last.y]);
+        }
+      }
 
       if (!crowded) {
+        const routePad = isPhone ? 10 : 8;
         for (let i = 0; i < steps.length; i++) {
           const st = steps[i];
           const lbl = labelElsRef.current[i];
@@ -380,30 +437,42 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
           const px = pts[i].x;
           const py = pts[i].y;
 
-          const defaultLengths =
-            isPhone && st.role === 'transfer'
-              ? [48, 74]
-              : isPhone
-                ? [38, 64]
-                : st.role === 'finish'
-                  ? [54, 88, 122]
-                  : [68, 118];
-          // Preferred octant order
-          const preferred =
+          // Estimate local route tangent so perpendicular (beside-the-line) octants are tried first
+          let routeAngle = Math.PI / 2;
+          if (i < pts.length - 1) {
+            routeAngle = Math.atan2(pts[i + 1].y - py, pts[i + 1].x - px);
+          } else if (i > 0) {
+            routeAngle = Math.atan2(py - pts[i - 1].y, px - pts[i - 1].x);
+          }
+
+          const defaultLengths = isPhone
+            ? [36, 56, 78]
+            : st.role === 'finish'
+              ? [54, 86, 118]
+              : [64, 108];
+
+          const basePreferred =
             st.role === 'origin'
               ? isPhone ? [2, 1, 0, 3, 4, 5, 6, 7] : [4, 3, 5, 2, 1, 0, 6, 7]
               : st.role === 'finish'
                 ? isPhone ? [6, 5, 7, 0, 4, 1, 3, 2] : [0, 7, 1, 6, 5, 4, 3, 2]
                 : isPhone ? [1, 2, 0, 3, 4, 5, 6, 7] : [1, 0, 2, 7, 3, 4, 5, 6];
 
-          // Hysteresis: try previous winning octant first if collision-free
+          const besideSorted = [...basePreferred].sort((a, b) => {
+            const perpA = Math.abs(Math.sin((OCTANTS[a].angle * Math.PI) / 180 - routeAngle));
+            const perpB = Math.abs(Math.sin((OCTANTS[b].angle * Math.PI) / 180 - routeAngle));
+            return perpB - perpA;
+          });
+
+          // Hysteresis: keep previous winning octant first if still clean
           const prevIdx = lastOctantRef.current[st.key];
           const order =
             prevIdx !== undefined
-              ? [prevIdx, ...preferred.filter((idx) => idx !== prevIdx)]
-              : preferred;
+              ? [prevIdx, ...besideSorted.filter((idx) => idx !== prevIdx)]
+              : besideSorted;
 
-          let bestChoice: { octIdx: number; len: number; rect: Rect } | null = null;
+          let bestClean: { octIdx: number; len: number; rect: Rect; leader: [number, number, number, number] } | null = null;
+          let bestBesideRoute: { octIdx: number; len: number; rect: Rect; leader: [number, number, number, number] } | null = null;
 
           for (const len of defaultLengths) {
             for (const octIdx of order) {
@@ -425,7 +494,6 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
                     : anchorY + 4;
               const rect: Rect = { left, top, right: left + lw, bottom: top + lh };
 
-              // Inside viewport margins?
               if (
                 rect.left < margin ||
                 rect.top < margin ||
@@ -434,27 +502,55 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
               ) {
                 continue;
               }
-              // Clear of forbidden UI?
               if (forbidden.some((f) => rectsOverlap(rect, f, 8))) continue;
-              // Clear of already-placed step labels?
               if (placedLabels.some((p) => rectsOverlap(rect, p, 8))) continue;
 
-              bestChoice = { octIdx, len, rect };
-              break;
+              const leader: [number, number, number, number] = [px, py, anchorX, anchorY];
+              if (placedLeaders.some((pl) => segmentsIntersect(leader[0], leader[1], leader[2], leader[3], pl[0], pl[1], pl[2], pl[3]))) {
+                continue;
+              }
+
+              const paddedRect: Rect = {
+                left: rect.left - routePad,
+                top: rect.top - routePad,
+                right: rect.right + routePad,
+                bottom: rect.bottom + routePad,
+              };
+              const labelHitsRoute = routeSegs.some((s) =>
+                segmentIntersectsRect(s[0], s[1], s[2], s[3], paddedRect)
+              );
+              if (labelHitsRoute) continue;
+
+              const startOff = Math.min(8, len * 0.5);
+              const lStartX = px + Math.cos(rad) * startOff;
+              const lStartY = py + Math.sin(rad) * startOff;
+              const leaderHitsRoute = routeSegs.some((s) =>
+                segmentsIntersect(lStartX, lStartY, anchorX, anchorY, s[0], s[1], s[2], s[3])
+              );
+
+              if (!leaderHitsRoute) {
+                bestClean = { octIdx, len, rect, leader };
+                break;
+              }
+              if (!bestBesideRoute) {
+                bestBesideRoute = { octIdx, len, rect, leader };
+              }
             }
-            if (bestChoice) break;
+            if (bestClean) break;
           }
 
-          if (!bestChoice) {
+          const chosen = bestClean ?? bestBesideRoute;
+          if (!chosen) {
             crowded = true;
             break;
           }
 
-          lastOctantRef.current[st.key] = bestChoice.octIdx;
-          placedLabels.push(bestChoice.rect);
-          const oct = OCTANTS[bestChoice.octIdx];
+          lastOctantRef.current[st.key] = chosen.octIdx;
+          placedLabels.push(chosen.rect);
+          placedLeaders.push(chosen.leader);
+          const oct = OCTANTS[chosen.octIdx];
           stopEl.style.setProperty('--angle', `${oct.angle}deg`);
-          stopEl.style.setProperty('--length', `${bestChoice.len}px`);
+          stopEl.style.setProperty('--length', `${chosen.len}px`);
           stopEl.style.setProperty('--dx', oct.dx < -90 ? 'calc(-100% - 6px)' : oct.dx < 0 ? '-50%' : '6px');
           stopEl.style.setProperty('--dy', oct.dy < -80 ? 'calc(-100% - 4px)' : oct.dy < 0 ? '-50%' : '4px');
         }
@@ -470,7 +566,7 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
       map.off('render', updateLayout);
       window.removeEventListener('resize', updateLayout);
     };
-  }, [map, steps]);
+  }, [map, steps, activeRoute]);
 
   const metaLabel = activeRoute?.usesMmts2019 ? '2019 MMTS timetable · IST' : 'Timetable · IST';
 

@@ -99,7 +99,7 @@ export const CinemaFollow: React.FC<CinemaFollowProps> = ({
         const edge = Math.max(18, Math.min(36, vw * 0.0564));
         const foot = 12;
         const railY = station
-          ? vh - 210 - foot
+          ? vh - 230 - foot
           : vehicle && vehicle.kind !== 'bus'
             ? vh - 160 - foot
             : vh - 118 - foot;
@@ -124,7 +124,7 @@ export const CinemaFollow: React.FC<CinemaFollowProps> = ({
         scrim.style.width = 'auto';
       } else {
         // Desktop NE diagonal -> horizontal rail straight under the title (with hysteresis flip to NW if near right edge)
-        const capW = station ? Math.min(560, vw * 0.39) : vehicle?.kind === 'bus' ? Math.min(480, vw * 0.32) : Math.min(540, vw * 0.36);
+        const capW = station ? Math.min(580, vw * 0.42) : vehicle?.kind === 'bus' ? Math.min(480, vw * 0.32) : Math.min(540, vw * 0.36);
         const run = Math.max(70, Math.min(130, vw * 0.082));
         const shouldFlip = px + run + capW + 32 > vw;
         const canUnflip = px + run + capW + 76 < vw;
