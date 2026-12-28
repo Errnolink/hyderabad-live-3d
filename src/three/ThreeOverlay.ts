@@ -583,9 +583,9 @@ export class ThreeOverlay implements CustomLayerInterface {
     this.mmtsStripeMat.opacity = lerp(0.82, 0.98, clamp01((palette.windowGlow - 0.15) / 0.85));
 
     // Keep emissive strictly subtle so instance colors (Red/Blue/Green/Saffron/Teal) never wash out to white
-    this.metroMat.emissive.setRGB(nightBoost * 0.04, nightBoost * 0.04, nightBoost * 0.05);
+    this.metroMat.emissive.setRGB(nightBoost * 0.05, nightBoost * 0.05, nightBoost * 0.06);
     this.busMat.emissive.setRGB(0.05 + nightBoost * 0.08, 0.02 + nightBoost * 0.03, 0.01);
-    this.mmtsMat.emissive.setRGB(nightBoost * 0.02, nightBoost * 0.04, nightBoost * 0.05);
+    this.mmtsMat.emissive.setRGB(0.03 + nightBoost * 0.08, 0.14 + nightBoost * 0.22, 0.17 + nightBoost * 0.26);
     this.stationMat.emissive.setRGB(nightBoost * 0.06, nightBoost * 0.06, nightBoost * 0.06);
 
     // Headlight glow pools fade smoothly in from golden hour/dusk into night
@@ -1020,9 +1020,9 @@ export class ThreeOverlay implements CustomLayerInterface {
             this._pos.set(lx, baseY, lz);
             this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(cbearing));
             this._scale.set(
-              scales.trainWidthScale * 1.15,
-              lerp(1.1, 2.35, clamp01((scales.trainWidthScale - 1) / 2.8)),
-              scales.trainLengthScale
+              scales.trainWidthScale * 1.4,
+              lerp(1.3, 2.8, clamp01((scales.trainWidthScale - 1) / 2.8)),
+              scales.trainLengthScale * 1.08
             );
             this._mat.compose(this._pos, this._quat, this._scale);
             this.mmtsCarsMesh.setMatrixAt(mmtsIdx, this._mat);

@@ -158,6 +158,14 @@ export class MapView {
         try {
           this.map.setLayerZoomRange('building-3d', 12.0, 24);
           this.map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true);
+          this.map.setPaintProperty('building-3d', 'fill-extrusion-color-transition', {
+            duration: 0,
+            delay: 0,
+          });
+          this.map.setPaintProperty('building-3d', 'fill-extrusion-opacity-transition', {
+            duration: 0,
+            delay: 0,
+          });
           this.map.setPaintProperty('building-3d', 'fill-extrusion-height', [
             'interpolate',
             ['linear'],
@@ -236,7 +244,9 @@ export class MapView {
         } else if (type === 'raster' && id === 'natural_earth') {
           this.map.setPaintProperty(id, 'raster-opacity', palette.isDarkUi ? 0.08 : 0.25);
         } else if (type === 'fill') {
-          if (id === 'water' || id.startsWith('water_') || id === 'landcover_wetland') {
+          if (id === 'landcover_wetland') {
+            this.map.setPaintProperty(id, 'fill-opacity', palette.isDarkUi ? 0 : 0.75);
+          } else if (id === 'water' || id.startsWith('water_')) {
             this.map.setPaintProperty(id, 'fill-color', palette.water);
           } else if (
             id.includes('park') ||

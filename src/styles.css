@@ -639,6 +639,12 @@ html[data-theme='dark'] .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
     height: 40px !important;
   }
 
+  .boot-status {
+    top: max(62px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+    right: auto;
+  }
+
   .layer-ledger {
     left: max(10px, env(safe-area-inset-left));
     right: max(10px, env(safe-area-inset-right));
