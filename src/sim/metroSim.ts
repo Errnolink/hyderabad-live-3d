@@ -2,9 +2,9 @@ import { formatClockHHMM } from './timeOfDay';
 import type {
   MetroDataset,
   MetroLineData,
+  MetroPatternData,
   MetroShapeData,
   MetroStationData,
-  MetroTripData,
   StationDeparture,
   StationInfo,
   VehicleDetails,
@@ -12,6 +12,15 @@ import type {
 } from './types';
 
 type ServiceId = 'MF' | 'SA' | 'SU';
+const SERVICE_IDS: readonly ServiceId[] = ['MF', 'SA', 'SU'];
+
+interface IndexedTrip {
+  id: string;
+  pattern: MetroPatternData;
+  serviceId: ServiceId;
+  startSec: number;
+  endSec: number;
+}
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
@@ -162,31 +171,33 @@ function sampleShape(
   out.bearing = bearing;
 }
 
-function evaluateTrip(trip: MetroTripData, t: number, out: TripEvalResult): boolean {
-  const arr = trip.arrSecs;
-  const dep = trip.depSecs;
-  const dists = trip.stopDistsM;
+function evaluateTrip(trip: IndexedTrip, t: number, out: TripEvalResult): boolean {
+  const pat = trip.pattern;
+  const arr = pat.arrOffsets;
+  const dep = pat.depOffsets;
+  const dists = pat.stopDistsM;
   const count = arr.length;
   if (count === 0) return false;
 
+  const relT = t - trip.startSec;
   const last = count - 1;
-  if (t < arr[0] - ACTIVE_WINDOW_PAD_S || t > dep[last] + ACTIVE_WINDOW_PAD_S) {
+  if (relT < arr[0] - ACTIVE_WINDOW_PAD_S || relT > dep[last] + ACTIVE_WINDOW_PAD_S) {
     return false;
   }
 
   const dirSign = dists[last] >= dists[0] ? 1 : -1;
   out.dirSign = dirSign;
 
-  if (t <= dep[0]) {
+  if (relT <= dep[0]) {
     out.distM = dists[0];
     out.moving = false;
     out.speedKmh = 0;
     out.nextStopIdx = count > 1 ? 1 : 0;
-    out.nextStopEtaSec = count > 1 ? Math.max(0, Math.round(arr[1] - t)) : 0;
+    out.nextStopEtaSec = count > 1 ? Math.max(0, Math.round(arr[1] - relT)) : 0;
     return true;
   }
 
-  if (t >= arr[last]) {
+  if (relT >= arr[last]) {
     out.distM = dists[last];
     out.moving = false;
     out.speedKmh = 0;
@@ -199,14 +210,14 @@ function evaluateTrip(trip: MetroTripData, t: number, out: TripEvalResult): bool
     const depI = dep[i];
     const arrNext = arr[i + 1];
 
-    if (t <= arrNext) {
+    if (relT <= arrNext) {
       const segTime = arrNext - depI;
       if (segTime <= 1e-3) {
         out.distM = dists[i + 1];
         out.moving = false;
         out.speedKmh = 0;
       } else {
-        const u = (t - depI) / segTime;
+        const u = (relT - depI) / segTime;
         // Blend linear + smoothstep for realistic station accel/braking
         const smooth = u * u * (3 - 2 * u);
         const eased = 0.25 * u + 0.75 * smooth;
@@ -218,17 +229,17 @@ function evaluateTrip(trip: MetroTripData, t: number, out: TripEvalResult): bool
         out.speedKmh = Math.min(85, Math.round(speedMps * 3.6));
       }
       out.nextStopIdx = i + 1;
-      out.nextStopEtaSec = Math.max(0, Math.round(arrNext - t));
+      out.nextStopEtaSec = Math.max(0, Math.round(arrNext - relT));
       return true;
     }
 
     const depNext = dep[i + 1];
-    if (t <= depNext) {
+    if (relT <= depNext) {
       out.distM = dists[i + 1];
       out.moving = false;
       out.speedKmh = 0;
       out.nextStopIdx = i + 2 < count ? i + 2 : last;
-      out.nextStopEtaSec = i + 2 < count ? Math.max(0, Math.round(arr[i + 2] - t)) : 0;
+      out.nextStopEtaSec = i + 2 < count ? Math.max(0, Math.round(arr[i + 2] - relT)) : 0;
       return true;
     }
   }
@@ -240,10 +251,10 @@ export class MetroSim {
   private readonly lineMap = new Map<string, MetroLineData>();
   private readonly shapeMap = new Map<string, MetroShapeData>();
   private readonly stationMap = new Map<string, MetroStationData>();
-  private readonly tripMap = new Map<string, MetroTripData>();
+  private readonly tripMap = new Map<string, IndexedTrip>();
   private readonly shapes: MetroShapeData[];
   private readonly stationsInfo: StationInfo[];
-  private readonly tripsByService: Record<ServiceId, MetroTripData[]> = {
+  private readonly tripsByService: Record<ServiceId, IndexedTrip[]> = {
     MF: [],
     SA: [],
     SU: [],
@@ -303,35 +314,44 @@ export class MetroSim {
       }),
     }));
 
-    for (const trip of dataset.trips) {
-      this.tripMap.set(trip.id, trip);
-      const svc = trip.serviceId;
+    const patterns = dataset.patterns;
+    for (const tuple of dataset.trips) {
+      const [id, patternIdx, serviceIdx, startSec] = tuple;
+      const pattern = patterns[patternIdx];
+      const svc = SERVICE_IDS[serviceIdx];
+      if (!pattern || !svc) continue;
+
+      const depOffsets = pattern.depOffsets;
+      const endSec = depOffsets.length > 0 ? startSec + depOffsets[depOffsets.length - 1] : startSec;
+      const trip: IndexedTrip = { id, pattern, serviceId: svc, startSec, endSec };
+
+      this.tripMap.set(id, trip);
       this.tripsByService[svc].push(trip);
 
-      const depArr = trip.depSecs;
-      if (depArr.length > 0 && depArr[depArr.length - 1] > 86400) {
+      if (endSec > 86400) {
         this.hasOvernightByService[svc] = true;
       }
 
-      const line = this.lineMap.get(trip.routeId);
-      const lineName = line?.name ?? trip.routeId;
+      const line = this.lineMap.get(pattern.routeId);
+      const lineName = line?.name ?? pattern.routeId;
       const lineColor = line?.color ?? DEFAULT_LINE_COLOR;
       const svcDeps = this.departuresByService[svc];
+      const stopIds = pattern.stopIds;
 
-      for (let i = 0; i < trip.stopIds.length - 1; i++) {
-        const stationId = trip.stopIds[i];
-        const depSec = depArr[i];
+      for (let i = 0; i < stopIds.length - 1; i++) {
+        const stationId = stopIds[i];
+        const depSec = startSec + depOffsets[i];
         let list = svcDeps.get(stationId);
         if (!list) {
           list = [];
           svcDeps.set(stationId, list);
         }
         list.push({
-          tripId: trip.id,
-          routeId: trip.routeId,
+          tripId: id,
+          routeId: pattern.routeId,
           lineName,
           lineColor,
-          headsign: trip.headsign,
+          headsign: pattern.headsign,
           depSec,
           timeText: formatClockHHMM(depSec),
         });
@@ -369,12 +389,12 @@ export class MetroSim {
   }
 
   private evaluateWithOvernight(
-    trip: MetroTripData,
+    trip: IndexedTrip,
     istSeconds: number,
     out: TripEvalResult
   ): boolean {
     if (evaluateTrip(trip, istSeconds, out)) return true;
-    if (istSeconds < 4 * 3600 && trip.depSecs.length > 0 && trip.depSecs[trip.depSecs.length - 1] > 86400) {
+    if (istSeconds < 4 * 3600 && trip.endSec > 86400) {
       return evaluateTrip(trip, istSeconds + 86400, out);
     }
     return false;
@@ -392,12 +412,13 @@ export class MetroSim {
     const ev = this.scratchEval;
     const samp = this.scratchSample;
 
-    const appendActive = (trip: MetroTripData, t: number): void => {
+    const appendActive = (trip: IndexedTrip, t: number): void => {
       if (!evaluateTrip(trip, t, ev)) return;
-      const shape = this.shapeMap.get(trip.shapeId);
+      const pat = trip.pattern;
+      const shape = this.shapeMap.get(pat.shapeId);
       if (!shape) return;
 
-      const line = this.lineMap.get(trip.routeId);
+      const line = this.lineMap.get(pat.routeId);
       const pose = this.acquirePose(count++);
       pose.id = trip.id;
       pose.kind = 'metro';
@@ -467,7 +488,8 @@ export class MetroSim {
     const trip = this.tripMap.get(tripId);
     if (!trip) return null;
 
-    const shape = this.shapeMap.get(trip.shapeId);
+    const pat = trip.pattern;
+    const shape = this.shapeMap.get(pat.shapeId);
     if (!shape) return null;
 
     const ev: TripEvalResult = {
@@ -485,19 +507,19 @@ export class MetroSim {
     const samp: SampleResult = { lng: 0, lat: 0, bearing: 0 };
     sampleShape(shape, ev.distM, ev.dirSign, TRACK_LATERAL_OFFSET_M, samp);
 
-    const line = this.lineMap.get(trip.routeId);
-    const nextStopId = trip.stopIds[ev.nextStopIdx];
+    const line = this.lineMap.get(pat.routeId);
+    const nextStopId = pat.stopIds[ev.nextStopIdx];
     const nextStation = nextStopId ? this.stationMap.get(nextStopId) : undefined;
 
     return {
       id: trip.id,
       kind: 'metro',
-      label: line?.name ?? trip.routeId,
-      sublabel: trip.headsign,
-      lineId: trip.routeId,
-      lineName: line?.name ?? trip.routeId,
+      label: line?.name ?? pat.routeId,
+      sublabel: pat.headsign,
+      lineId: pat.routeId,
+      lineName: line?.name ?? pat.routeId,
       lineColor: line?.color ?? DEFAULT_LINE_COLOR,
-      direction: trip.headsign,
+      direction: pat.headsign,
       nextStop: nextStation?.name,
       nextStopTe: nextStation?.nameTe,
       nextStopEtaSec: ev.nextStopEtaSec,

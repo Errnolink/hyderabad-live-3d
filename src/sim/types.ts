@@ -187,13 +187,32 @@ export interface MetroTripData {
   stopDistsM: number[];
 }
 
+export interface MetroPatternData {
+  routeId: string;
+  directionId: number;
+  headsign: string;
+  shapeId: string;
+  /** Station IDs (parent IDs) in sequence */
+  stopIds: string[];
+  /** Projected distance along shape for each stop */
+  stopDistsM: number[];
+  /** Arrival offset in seconds from trip start (arrSecs[i] - arrSecs[0]) */
+  arrOffsets: number[];
+  /** Departure offset in seconds from trip start (depSecs[i] - arrSecs[0]) */
+  depOffsets: number[];
+}
+
+/** Compact trip tuple: [tripId, patternIdx, serviceIdx (0=MF,1=SA,2=SU), startSec] */
+export type MetroCompactTrip = [string, number, 0 | 1 | 2, number];
+
 export interface MetroDataset {
   version: string;
   source: string;
   lines: MetroLineData[];
   shapes: MetroShapeData[];
   stations: MetroStationData[];
-  trips: MetroTripData[];
+  patterns: MetroPatternData[];
+  trips: MetroCompactTrip[];
 }
 
 export interface BusRoadGraphData {

@@ -1,36 +1,50 @@
 import React, { useState } from 'react';
 import { SolarState } from '../sim/types';
 
+export type LightMode = 'night' | 'live' | 'day' | 'custom';
+
 interface HeaderMarkProps {
-  solar: SolarState;
-  previewHour: number | null;
-  onChangePreviewHour: (hour: number | null) => void;
+  /** Always real current Hyderabad time */
+  realSolar: SolarState;
+  /** Solar state currently driving lighting only */
+  lightSolar: SolarState;
+  lightMode: LightMode;
+  onChangeLightMode: (mode: LightMode, customHour?: number) => void;
 }
 
 const PHASE_LABELS: Record<SolarState['phase'], string> = {
   dawn: 'Dawn',
   day: 'Day',
-  golden: 'Golden hour',
+  golden: 'Golden',
   dusk: 'Dusk',
   night: 'Night',
 };
 
 export const HeaderMark: React.FC<HeaderMarkProps> = ({
-  solar,
-  previewHour,
-  onChangePreviewHour,
+  realSolar,
+  lightSolar,
+  lightMode,
+  onChangeLightMode,
 }) => {
-  const [showLightScrub, setShowLightScrub] = useState(false);
+  const [open, setOpen] = useState(false);
 
-  const isLiveClock = previewHour === null;
-  const sunDotColor =
-    solar.phase === 'night'
-      ? '#8FA6CC'
-      : solar.phase === 'dusk' || solar.phase === 'dawn'
+  const lightLabel =
+    lightMode === 'night'
+      ? 'Night light'
+      : lightMode === 'day'
+        ? 'Day light'
+        : lightMode === 'live'
+          ? `Real light · ${PHASE_LABELS[realSolar.phase]}`
+          : `Light · ${lightSolar.istTimeText}`;
+
+  const dotColor =
+    lightSolar.phase === 'night'
+      ? '#FFB03A'
+      : lightSolar.phase === 'dusk' || lightSolar.phase === 'dawn'
         ? '#E07A3A'
-        : solar.phase === 'golden'
+        : lightSolar.phase === 'golden'
           ? '#DF9B35'
-          : '#C97B1E';
+          : '#D94B18';
 
   return (
     <header className="hud-header" aria-label="Hyderabad Live Transit">
@@ -43,42 +57,66 @@ export const HeaderMark: React.FC<HeaderMarkProps> = ({
         <button
           type="button"
           className="clock-button"
-          onClick={() => setShowLightScrub((v) => !v)}
-          aria-expanded={showLightScrub}
-          title="Solar time preview"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          title="Change lighting only (vehicles stay live at current IST)"
         >
           <span
             className="solar-dot"
-            style={{ backgroundColor: sunDotColor }}
+            style={{ backgroundColor: dotColor }}
             aria-hidden="true"
           />
-          <span>{solar.istTimeText} IST</span>
-          <span className="clock-phase">{PHASE_LABELS[solar.phase]}</span>
-          {!isLiveClock && <span className="clock-preview-tag">Preview</span>}
+          <span>{realSolar.istTimeText} IST</span>
+          <span className="clock-phase">{lightLabel}</span>
         </button>
       </div>
 
-      {showLightScrub && (
-        <div className="solar-scrub">
-          <input
-            type="range"
-            min={0}
-            max={23.95}
-            step={0.05}
-            value={previewHour ?? solar.istSeconds / 3600}
-            onChange={(e) => onChangePreviewHour(parseFloat(e.target.value))}
-            aria-label="Preview time of day in Hyderabad"
-          />
-          <button
-            type="button"
-            className="solar-live-reset"
-            onClick={() => {
-              onChangePreviewHour(null);
-              setShowLightScrub(false);
-            }}
-          >
-            {isLiveClock ? 'Close' : 'Now'}
-          </button>
+      {open && (
+        <div className="solar-panel" role="group" aria-label="Map lighting">
+          <div className="solar-modes">
+            <button
+              type="button"
+              className={`solar-mode-btn${lightMode === 'night' ? ' is-active' : ''}`}
+              onClick={() => onChangeLightMode('night')}
+              aria-pressed={lightMode === 'night'}
+            >
+              Night
+            </button>
+            <button
+              type="button"
+              className={`solar-mode-btn${lightMode === 'live' ? ' is-active' : ''}`}
+              onClick={() => onChangeLightMode('live')}
+              aria-pressed={lightMode === 'live'}
+            >
+              Real time
+            </button>
+            <button
+              type="button"
+              className={`solar-mode-btn${lightMode === 'day' ? ' is-active' : ''}`}
+              onClick={() => onChangeLightMode('day')}
+              aria-pressed={lightMode === 'day'}
+            >
+              Day
+            </button>
+          </div>
+          <div className="solar-scrub">
+            <input
+              type="range"
+              min={0}
+              max={23.95}
+              step={0.05}
+              value={lightSolar.istSeconds / 3600}
+              onChange={(e) => onChangeLightMode('custom', parseFloat(e.target.value))}
+              aria-label="Adjust map lighting hour (vehicles stay at current time)"
+            />
+            <button
+              type="button"
+              className="solar-live-reset"
+              onClick={() => setOpen(false)}
+            >
+              Done
+            </button>
+          </div>
         </div>
       )}
     </header>

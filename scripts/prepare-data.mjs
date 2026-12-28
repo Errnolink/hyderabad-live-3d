@@ -10,6 +10,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(REPO_ROOT, 'public', 'data');
 const TMP_DIR = path.join(os.tmpdir(), 'hyd-prepare');
 const REFRESH = process.argv.includes('--refresh');
+const METRO_ONLY = process.argv.includes('--metro-only');
 
 const URLS = {
   metro: 'https://raw.githubusercontent.com/reclaimchennai/India_GTFS/HEAD/telangana/hyderabad/metro.zip',
@@ -454,14 +455,39 @@ function buildMetro(metroDir) {
     return dists;
   }
 
-  // Expand trips
+  // Expand trips into deduplicated patterns + compact trip tuples
+  const SERVICE_TO_IDX = { MF: 0, SA: 1, SU: 2 };
+  const patterns = [];
+  const patternIdxByKey = new Map();
   const trips = [];
   let freqRowsExpanded = 0;
   let freqTripsGenerated = 0;
+  const serviceCounts = {};
+
+  function getOrCreatePattern(routeId, directionId, headsign, shapeId, stopIds, stopDistsM, arrOffsets, depOffsets) {
+    const key = JSON.stringify([routeId, directionId, headsign, shapeId, stopIds, stopDistsM, arrOffsets, depOffsets]);
+    let idx = patternIdxByKey.get(key);
+    if (idx === undefined) {
+      idx = patterns.length;
+      patterns.push({
+        routeId,
+        directionId,
+        headsign,
+        shapeId,
+        stopIds,
+        stopDistsM,
+        arrOffsets,
+        depOffsets,
+      });
+      patternIdxByKey.set(key, idx);
+    }
+    return idx;
+  }
 
   for (const t of tripsRows) {
     const serviceId = t.service_id;
-    if (serviceId !== 'MF' && serviceId !== 'SA' && serviceId !== 'SU') continue;
+    const serviceIdx = SERVICE_TO_IDX[serviceId];
+    if (serviceIdx === undefined) continue;
     const sts = stopTimesByTrip.get(t.trip_id);
     if (!sts || sts.length < 2) continue;
 
@@ -476,6 +502,16 @@ function buildMetro(metroDir) {
     const baseStart = baseArr[0];
     const relArr = baseArr.map((v) => v - baseStart);
     const relDep = baseDep.map((v) => v - baseStart);
+    const patternIdx = getOrCreatePattern(
+      t.route_id,
+      Number(t.direction_id || 0),
+      t.trip_headsign,
+      t.shape_id,
+      stopIds,
+      stopDistsM,
+      relArr,
+      relDep
+    );
 
     const freqs = freqByTrip.get(t.trip_id);
     if (freqs && freqs.length > 0) {
@@ -486,38 +522,24 @@ function buildMetro(metroDir) {
           const mm = String(Math.floor((dep % 3600) / 60)).padStart(2, '0');
           const ss = dep % 60;
           const timeTag = ss === 0 ? `${hh}${mm}` : `${hh}${mm}${String(ss).padStart(2, '0')}`;
-          trips.push({
-            id: `${t.trip_id}-${timeTag}`,
-            routeId: t.route_id,
-            serviceId,
-            directionId: Number(t.direction_id || 0),
-            headsign: t.trip_headsign,
-            shapeId: t.shape_id,
-            stopIds,
-            arrSecs: relArr.map((o) => dep + o),
-            depSecs: relDep.map((o) => dep + o),
-            stopDistsM,
-          });
+          trips.push([`${t.trip_id}-${timeTag}`, patternIdx, serviceIdx, dep]);
+          const ck = `${t.route_id}:${serviceId}`;
+          serviceCounts[ck] = (serviceCounts[ck] || 0) + 1;
           freqTripsGenerated++;
         }
       }
     } else {
-      trips.push({
-        id: t.trip_id,
-        routeId: t.route_id,
-        serviceId,
-        directionId: Number(t.direction_id || 0),
-        headsign: t.trip_headsign,
-        shapeId: t.shape_id,
-        stopIds,
-        arrSecs: baseArr,
-        depSecs: baseDep,
-        stopDistsM,
-      });
+      trips.push([t.trip_id, patternIdx, serviceIdx, baseStart]);
+      const ck = `${t.route_id}:${serviceId}`;
+      serviceCounts[ck] = (serviceCounts[ck] || 0) + 1;
     }
   }
 
-  trips.sort((a, b) => a.depSecs[0] - b.depSecs[0] || a.routeId.localeCompare(b.routeId));
+  trips.sort((a, b) => {
+    const patA = patterns[a[1]];
+    const patB = patterns[b[1]];
+    return (a[3] + patA.depOffsets[0]) - (b[3] + patB.depOffsets[0]) || patA.routeId.localeCompare(patB.routeId);
+  });
 
   const stations = [...stationMap.values()]
     .map((s) => {
@@ -531,15 +553,11 @@ function buildMetro(metroDir) {
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // Stats
-  const counts = {};
-  for (const t of trips) {
-    const k = `${t.routeId}:${t.serviceId}`;
-    counts[k] = (counts[k] || 0) + 1;
-  }
   const teCount = stations.filter((s) => !!s.nameTe).length;
   console.log(`  Lines: ${lines.length}, Shapes: ${shapes.length}, Stations: ${stations.length} (${teCount} with Telugu)`);
+  console.log(`  Patterns: ${patterns.length}`);
   console.log(`  Frequency rows expanded: ${freqRowsExpanded} -> ${freqTripsGenerated} concrete trips`);
-  console.log(`  Total trips: ${trips.length}`, counts);
+  console.log(`  Total trips: ${trips.length}`, serviceCounts);
 
   return {
     dataset: {
@@ -548,9 +566,10 @@ function buildMetro(metroDir) {
       lines,
       shapes,
       stations,
+      patterns,
       trips,
     },
-    stats: { counts, freqRowsExpanded, freqTripsGenerated, totalTrips: trips.length, stationCount: stations.length, teCount },
+    stats: { counts: serviceCounts, patternCount: patterns.length, freqRowsExpanded, freqTripsGenerated, totalTrips: trips.length, stationCount: stations.length, teCount },
   };
 }
 
@@ -1366,6 +1385,23 @@ function buildMmts(mmtsDir, osmData) {
 async function main() {
   fs.mkdirSync(TMP_DIR, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
+
+  if (METRO_ONLY) {
+    const metroZip = path.join(TMP_DIR, 'metro.zip');
+    await downloadFile(URLS.metro, metroZip, REFRESH);
+    const metroDir = path.join(TMP_DIR, 'metro');
+    if (REFRESH || !fs.existsSync(metroDir) || fs.readdirSync(metroDir).length === 0) {
+      extractZip(metroZip, metroDir);
+    }
+    const metro = buildMetro(metroDir);
+    const outPath = path.join(OUT_DIR, 'metro.json');
+    const json = JSON.stringify(metro.dataset);
+    fs.writeFileSync(outPath, json, 'utf8');
+    const bytes = Buffer.byteLength(json, 'utf8');
+    console.log('\n=== Output File Size (--metro-only) ===');
+    console.log(`  ${'metro.json'.padEnd(18)} ${String(bytes).padStart(9)} bytes (${(bytes / 1024).toFixed(1)} KB)`);
+    return;
+  }
 
   const zipPaths = {
     metro: path.join(TMP_DIR, 'metro.zip'),

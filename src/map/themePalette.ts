@@ -24,13 +24,18 @@ export function mixHex(a: string, b: string, t: number): string {
 
 export interface CityPalette {
   isDarkUi: boolean;
+  nightFactor: number;
   landBg: string;
   park: string;
   water: string;
   roadMajor: string;
   roadMinor: string;
+  roadSubtle: string;
   roadCasing: string;
+  mmtsLineColor: string;
+  mmtsLineOpacity: number;
   labelText: string;
+  stationLabelText: string;
   labelHalo: string;
   buildingLow: string;
   buildingMid: string;
@@ -60,48 +65,54 @@ export interface CityPalette {
 }
 
 const DAY = {
-  landBg: '#E6DFD2',
-  park: '#C7D3BB',
-  water: '#6D8D9E',
-  roadMajor: '#FBF8F2',
-  roadMinor: '#F2ECE1',
+  landBg: '#E9E3D8',
+  park: '#CCD6C0',
+  water: '#7393A4',
+  roadMajor: '#FCF9F4',
+  roadMinor: '#F4EFE6',
+  roadSubtle: '#ECE5D8',
   roadCasing: '#CEC4B4',
-  labelText: '#494238',
+  mmtsLineColor: '#2B5364',
+  labelText: '#5A5247',
+  stationLabelText: '#2A251F',
   labelHalo: '#EFE9DE',
-  buildingLow: '#DDD3C2',
-  buildingMid: '#CFC3AF',
-  buildingHigh: '#BCA990',
+  buildingLow: '#DCD3C3',
+  buildingMid: '#CFC4B1',
+  buildingHigh: '#BFB099',
   skyColor: '#D6E2E9',
   horizonColor: '#EFE7D8',
-  fogColor: '#E8DFCF',
+  fogColor: '#E9E1D3',
   lightColor: '#FFF5E4',
   threeSunColor: '#FFF3DC',
   threeHemiSky: '#DCEAF2',
   threeHemiGround: '#A99C87',
   viaductDeckColor: '#776D60',
-  railColor: '#3B4B56',
+  railColor: '#2B5364',
   uiSurface: '#F5F1E9',
   uiInk: '#1E1B18',
   uiMuted: '#686056',
   uiRule: '#CFC6B6',
-  uiAccent: '#C95A1F',
+  uiAccent: '#D94B18',
 };
 
 const GOLDEN = {
-  landBg: '#E3CEB4',
-  park: '#A9AC83',
-  water: '#5D7286',
-  roadMajor: '#F2E0C7',
-  roadMinor: '#E7D1B4',
-  roadCasing: '#C1A788',
+  landBg: '#DFC7A9',
+  park: '#A3A87E',
+  water: '#566C82',
+  roadMajor: '#F2DDC2',
+  roadMinor: '#E5CCB0',
+  roadSubtle: '#D9BEA0',
+  roadCasing: '#B89D7D',
+  mmtsLineColor: '#C9D8DF',
   labelText: '#3A2E23',
-  labelHalo: '#EEDCC6',
-  buildingLow: '#D9BC9D',
-  buildingMid: '#C9A481',
-  buildingHigh: '#B08764',
-  skyColor: '#7A8BA8',
-  horizonColor: '#F0B67D',
-  fogColor: '#E5B98F',
+  stationLabelText: '#2A2018',
+  labelHalo: '#EBD7BF',
+  buildingLow: '#D3B492',
+  buildingMid: '#C09874',
+  buildingHigh: '#A67C59',
+  skyColor: '#6C7E9E',
+  horizonColor: '#EDA96E',
+  fogColor: '#DFB086',
   lightColor: '#FFC98F',
   threeSunColor: '#FFBA73',
   threeHemiSky: '#D5B096',
@@ -111,31 +122,34 @@ const GOLDEN = {
 };
 
 const NIGHT = {
-  landBg: '#0E1219',
-  park: '#131C19',
-  water: '#08131E',
-  roadMajor: '#2A3342',
-  roadMinor: '#19202B',
-  roadCasing: '#0B0F16',
-  labelText: '#9AA6B8',
-  labelHalo: '#12161E',
-  buildingLow: '#1C222D',
-  buildingMid: '#242C3A',
-  buildingHigh: '#2F394A',
-  skyColor: '#0A0E17',
-  horizonColor: '#1E2738',
-  fogColor: '#161C28',
-  lightColor: '#8EA6C9',
-  threeSunColor: '#98B2D8',
-  threeHemiSky: '#243147',
-  threeHemiGround: '#101218',
-  viaductDeckColor: '#363E4B',
+  landBg: '#080D13',
+  park: '#0C1717',
+  water: '#0E2233',
+  roadMajor: '#233342',
+  roadMinor: '#17232E',
+  roadSubtle: '#111A23',
+  roadCasing: '#0A1016',
+  mmtsLineColor: '#D8E8F0',
+  labelText: '#62778A',
+  stationLabelText: '#DBE6EE',
+  labelHalo: '#080D13',
+  buildingLow: '#141E28',
+  buildingMid: '#1F2E3C',
+  buildingHigh: '#2F4457',
+  skyColor: '#0A121C',
+  horizonColor: '#1B2A38',
+  fogColor: '#080D13',
+  lightColor: '#9BB4D6',
+  threeSunColor: '#9BB4D6',
+  threeHemiSky: '#24344A',
+  threeHemiGround: '#0D1117',
+  viaductDeckColor: '#36414C',
   railColor: '#394D5C',
-  uiSurface: '#141820',
+  uiSurface: '#0D141C',
   uiInk: '#F0EAE0',
-  uiMuted: '#99A1AE',
-  uiRule: '#2C3340',
-  uiAccent: '#F07D3A',
+  uiMuted: '#8899A9',
+  uiRule: '#202D3A',
+  uiAccent: '#FFB03A',
 };
 
 function hexInt(hex: string): number {
@@ -143,10 +157,9 @@ function hexInt(hex: string): number {
 }
 
 /**
- * Compute continuous visual palette from Hyderabad solar state.
- * Day -> warm Deccan limestone & ink-blue Hussain Sagar.
- * Golden/Dusk -> burnished brass sunlight & terracotta shadows.
- * Night -> architectural charcoal ink with glowing transit ribbons.
+ * Continuous visual palette driven by light-only solar elevation.
+ * Night -> near-black ink city where moving vehicles are the light source.
+ * Day -> calm Deccan limestone where vermilion buses and rail lines lead instantly.
  */
 export function buildCityPalette(solar: SolarState): CityPalette {
   const n = solar.nightFactor;
@@ -162,33 +175,38 @@ export function buildCityPalette(solar: SolarState): CityPalette {
 
   return {
     isDarkUi,
+    nightFactor: n,
     landBg: pick('landBg'),
     park: pick('park'),
     water: pick('water'),
     roadMajor: pick('roadMajor'),
     roadMinor: pick('roadMinor'),
+    roadSubtle: pick('roadSubtle'),
     roadCasing: pick('roadCasing'),
+    mmtsLineColor: pick('mmtsLineColor'),
+    mmtsLineOpacity: lerp(0.68, 0.42, n),
     labelText: pick('labelText'),
+    stationLabelText: pick('stationLabelText'),
     labelHalo: pick('labelHalo'),
     buildingLow: pick('buildingLow'),
     buildingMid: pick('buildingMid'),
     buildingHigh: pick('buildingHigh'),
-    buildingOpacity: lerp(0.92, 0.96, n),
+    buildingOpacity: lerp(0.9, 0.94, n),
     skyColor: pick('skyColor'),
     horizonColor: pick('horizonColor'),
     fogColor: pick('fogColor'),
-    fogBlend: lerp(0.45, 0.72, n),
+    fogBlend: lerp(0.42, 0.78, n),
     lightColor: pick('lightColor'),
-    lightIntensity: lerp(0.48, 0.32, n),
+    lightIntensity: lerp(0.48, 0.34, n),
     threeSunColor: hexInt(pick('threeSunColor')),
-    threeSunIntensity: lerp(1.55, 0.55, n) + tw * 0.25,
+    threeSunIntensity: lerp(1.55, 0.75, n) + tw * 0.25,
     threeHemiSky: hexInt(pick('threeHemiSky')),
     threeHemiGround: hexInt(pick('threeHemiGround')),
-    threeHemiIntensity: lerp(0.95, 0.48, n),
+    threeHemiIntensity: lerp(0.95, 1.35, n),
     viaductDeckColor: hexInt(pick('viaductDeckColor')),
-    viaductOpacity: lerp(0.72, 0.88, n),
+    viaductOpacity: lerp(0.8, 0.9, n),
     railColor: hexInt(pick('railColor')),
-    railOpacity: lerp(0.68, 0.75, n),
+    railOpacity: lerp(0.7, 0.45, n),
     windowGlow: solar.glowFactor,
     uiSurface: mixHex(DAY.uiSurface, NIGHT.uiSurface, uiT),
     uiInk: mixHex(DAY.uiInk, NIGHT.uiInk, uiT),

@@ -35,6 +35,8 @@ const MAX_METRO_CARS = 600;
 const MAX_BUSES = 5000;
 const MAX_MMTS_CARS = 400;
 const MAX_HEADLIGHTS = 5800;
+const MAX_NIGHT_GLOWS = 6500;
+const MAX_DAY_HALOS = MAX_BUSES;
 const MAX_STATIONS_STD = 220;
 const MAX_STATIONS_INT = 60;
 const MAX_VIADUCT_PIERS = 2800;
@@ -43,9 +45,33 @@ export const METRO_DECK_TOP_M = 10.6;
 export const METRO_DECK_BOTTOM_M = 9.0;
 export const MMTS_RAIL_TOP_M = 0.32;
 
-const DEFAULT_BUS_MOVING_COLOR = '#E86A24';
-const DEFAULT_BUS_STOPPED_COLOR = '#B57852';
-const DEFAULT_MMTS_COLOR = '#1F7A8C';
+const BUS_LENGTH_M = 10.8;
+const BUS_WIDTH_M = 2.6;
+const METRO_CAR_LENGTH_M = 13.0;
+const METRO_CAR_WIDTH_M = 3.0;
+const MMTS_CAR_LENGTH_M = 15.2;
+const MMTS_CAR_WIDTH_M = 3.1;
+
+// Dynamic day / night vehicle palettes
+const BUS_MOVING_NIGHT = '#FFB03A';
+const BUS_PARKED_NIGHT = '#4F402A';
+const BUS_MOVING_DAY = '#E64A19';
+const BUS_PARKED_DAY = '#9E9384';
+
+const METRO_RED_NIGHT = '#FF2B35';
+const METRO_BLUE_NIGHT = '#0098FF';
+const METRO_GREEN_NIGHT = '#25D366';
+
+const METRO_RED_DAY = '#D91E24';
+const METRO_BLUE_DAY = '#006EC4';
+const METRO_GREEN_DAY = '#148A3E';
+
+const MMTS_NIGHT = '#ECF8FF';
+const MMTS_GLOW_NIGHT = '#E8F6FF';
+const MMTS_DAY = '#0B6E7D';
+
+const OVERVIEW_HANDOFF_ZOOM = 13.0;
+const PIERS_HANDOFF_ZOOM = 13.8;
 
 const METRO_LINE_FALLBACK_COLORS: Record<string, string> = {
   RED: '#E31E24',
@@ -77,6 +103,68 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+/** Soft 64x64 radial halo texture used for additive night glows and daytime contact shadows. */
+function createGlowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1.0)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.52)');
+  grad.addColorStop(0.58, 'rgba(255,255,255,0.16)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Write a right-handed Y-up yaw + scale + translation matrix directly into an InstancedMesh buffer. */
+function writeYawMatrix(
+  mesh: THREE.InstancedMesh,
+  index: number,
+  lx: number,
+  y: number,
+  lz: number,
+  yaw: number,
+  sx: number,
+  sy: number,
+  sz: number
+): void {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const m = mesh.instanceMatrix.array as Float32Array;
+  const k = index * 16;
+  m[k] = c * sx;
+  m[k + 1] = 0;
+  m[k + 2] = -s * sx;
+  m[k + 3] = 0;
+  m[k + 4] = 0;
+  m[k + 5] = sy;
+  m[k + 6] = 0;
+  m[k + 7] = 0;
+  m[k + 8] = s * sz;
+  m[k + 9] = 0;
+  m[k + 10] = c * sz;
+  m[k + 11] = 0;
+  m[k + 12] = lx;
+  m[k + 13] = y;
+  m[k + 14] = lz;
+  m[k + 15] = 1;
+}
+
+/** Write an RGB color directly into an InstancedMesh's instanceColor buffer. */
+function writeColor(mesh: THREE.InstancedMesh, index: number, color: THREE.Color): void {
+  color.toArray(mesh.instanceColor!.array as Float32Array, index * 3);
+}
+
 interface StoredStation {
   id: string;
   kind: 'metro' | 'mmts';
@@ -96,10 +184,13 @@ interface PickPoint {
   z: number;
 }
 
+type MetroLineKey = 'red' | 'blue' | 'green';
+
 /**
  * High-performance Three.js CustomLayerInterface overlay for MapLibre GL JS v6.
- * Renders Hyderabad's elevated Metro viaducts, MMTS ground tracks, architectural station
- * plinths, and ~4,000+ instanced vehicles with zero per-frame geometry allocation.
+ * Renders Hyderabad's elevated Metro viaducts, station plinths, landmarks, additive night
+ * glow halos, daytime contact shadows, and ~4,000+ instanced vehicles with zero per-frame
+ * geometry allocation and direct 16-float instance matrix writes.
  */
 export class ThreeOverlay implements CustomLayerInterface {
   public readonly id = 'hyd-transit-3d';
@@ -118,6 +209,10 @@ export class ThreeOverlay implements CustomLayerInterface {
   // Scene groups
   private readonly metroInfraGroup = new THREE.Group();
   private readonly mmtsInfraGroup = new THREE.Group();
+  private landmarkGroup: THREE.Group | null = null;
+
+  // Shared glow texture
+  private readonly glowTex = createGlowTexture();
 
   // Materials (kept references for continuous day/dusk/night updates)
   private readonly metroMat: THREE.MeshLambertMaterial;
@@ -125,10 +220,10 @@ export class ThreeOverlay implements CustomLayerInterface {
   private readonly mmtsMat: THREE.MeshLambertMaterial;
   private readonly viaductDeckMat: THREE.MeshLambertMaterial;
   private readonly viaductPierMat: THREE.MeshLambertMaterial;
-  private readonly railBedMat: THREE.MeshLambertMaterial;
-  private readonly mmtsStripeMat: THREE.MeshBasicMaterial;
   private readonly stationMat: THREE.MeshLambertMaterial;
   private readonly headlightMat: THREE.MeshBasicMaterial;
+  private readonly nightGlowMat: THREE.MeshBasicMaterial;
+  private readonly dayHaloMat: THREE.MeshBasicMaterial;
   private readonly selectionRingMat: THREE.MeshBasicMaterial;
   private readonly metroStripeMats: THREE.MeshBasicMaterial[] = [];
 
@@ -139,6 +234,7 @@ export class ThreeOverlay implements CustomLayerInterface {
   private readonly stationStdGeom = createStationPylonGeometry(false);
   private readonly stationIntGeom = createStationPylonGeometry(true);
   private readonly headlightGeom = createHeadlightGeometry();
+  private readonly glowPlaneGeom: THREE.PlaneGeometry;
   private readonly selectionRingGeom = createSelectionRingGeometry(0.76, 1.0, 48);
   private readonly viaductPierGeom = createViaductPierGeometry();
 
@@ -150,6 +246,8 @@ export class ThreeOverlay implements CustomLayerInterface {
   private readonly metroStationsIntMesh: THREE.InstancedMesh;
   private readonly mmtsStationsMesh: THREE.InstancedMesh;
   private readonly headlightsMesh: THREE.InstancedMesh;
+  private readonly nightGlowsMesh: THREE.InstancedMesh;
+  private readonly dayHaloMesh: THREE.InstancedMesh;
   private readonly viaductPiersMesh: THREE.InstancedMesh;
   private readonly selectionRingMesh: THREE.Mesh;
 
@@ -171,7 +269,12 @@ export class ThreeOverlay implements CustomLayerInterface {
   private lastZoom = -1;
   private vehiclesDirty = false;
   private stationsDirty = false;
+  private nightFactor = 0;
   private windowGlow = 0.2;
+  private lastIsNightPalette = false;
+  private lastEmitNightGlow = false;
+  private lastEmitDayHalo = true;
+  private lastEmitHeadlights = false;
   private lastClipMatrix = new THREE.Matrix4();
   private hasClipMatrix = false;
 
@@ -182,10 +285,32 @@ export class ThreeOverlay implements CustomLayerInterface {
   private lastBufW = 0;
   private lastBufH = 0;
 
-  // Color cache to avoid parsing hex strings 4,000x per frame
+  // Cached colors (zero allocations in hot loops)
   private readonly colorCache = new Map<string, THREE.Color>();
+  private readonly metroKeyCache = new Map<string, MetroLineKey>();
 
-  // Scratch math objects (zero allocations in hot loops)
+  private readonly cBusMovingNight = new THREE.Color(BUS_MOVING_NIGHT);
+  private readonly cBusParkedNight = new THREE.Color(BUS_PARKED_NIGHT);
+  private readonly cBusMovingDay = new THREE.Color(BUS_MOVING_DAY);
+  private readonly cBusParkedDay = new THREE.Color(BUS_PARKED_DAY);
+
+  private readonly cMetroNight: Record<MetroLineKey, THREE.Color> = {
+    red: new THREE.Color(METRO_RED_NIGHT),
+    blue: new THREE.Color(METRO_BLUE_NIGHT),
+    green: new THREE.Color(METRO_GREEN_NIGHT),
+  };
+  private readonly cMetroDay: Record<MetroLineKey, THREE.Color> = {
+    red: new THREE.Color(METRO_RED_DAY),
+    blue: new THREE.Color(METRO_BLUE_DAY),
+    green: new THREE.Color(METRO_GREEN_DAY),
+  };
+
+  private readonly cMmtsNight = new THREE.Color(MMTS_NIGHT);
+  private readonly cMmtsGlowNight = new THREE.Color(MMTS_GLOW_NIGHT);
+  private readonly cMmtsDay = new THREE.Color(MMTS_DAY);
+  private readonly _white = new THREE.Color(0xffffff);
+
+  // Scratch math objects (for infrastructure setup & picking only)
   private readonly _mat = new THREE.Matrix4();
   private readonly _pos = new THREE.Vector3();
   private readonly _scale = new THREE.Vector3();
@@ -209,6 +334,10 @@ export class ThreeOverlay implements CustomLayerInterface {
     this.scene.add(this.metroInfraGroup);
     this.scene.add(this.mmtsInfraGroup);
 
+    // Flat XZ plane (normal +Y) shared by additive night glow halos and daytime contrast shadows
+    this.glowPlaneGeom = new THREE.PlaneGeometry(1, 1);
+    this.glowPlaneGeom.rotateX(-Math.PI / 2);
+
     // Materials: Lambert gives crisp architectural shading at minimum shader cost for 4,000+ instances
     this.metroMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xffffff });
     this.busMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xffffff });
@@ -225,19 +354,6 @@ export class ThreeOverlay implements CustomLayerInterface {
       transparent: true,
       opacity: 0.78,
     });
-    this.railBedMat = new THREE.MeshLambertMaterial({
-      color: 0x4e5a63,
-      transparent: true,
-      opacity: 0.72,
-    });
-    this.mmtsStripeMat = new THREE.MeshBasicMaterial({
-      color: 0x165563,
-      transparent: true,
-      opacity: 0.78,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
 
     this.headlightMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
@@ -246,6 +362,23 @@ export class ThreeOverlay implements CustomLayerInterface {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+    });
+
+    this.nightGlowMat = new THREE.MeshBasicMaterial({
+      map: this.glowTex,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      opacity: 0.0,
+    });
+
+    this.dayHaloMat = new THREE.MeshBasicMaterial({
+      map: this.glowTex,
+      color: 0x1a1510,
+      transparent: true,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      opacity: 0.24,
     });
 
     this.selectionRingMat = new THREE.MeshBasicMaterial({
@@ -257,12 +390,13 @@ export class ThreeOverlay implements CustomLayerInterface {
       side: THREE.DoubleSide,
     });
 
-    // Helper to build pre-allocated dynamic InstancedMeshes
+    // Helper to build pre-allocated dynamic InstancedMeshes with explicit instanceColor buffers
     const makeInst = (
       geom: THREE.BufferGeometry,
       mat: THREE.Material,
       maxCount: number,
-      dynamic = true
+      dynamic = true,
+      withColor = true
     ): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geom, mat, maxCount);
       m.count = 0;
@@ -270,35 +404,33 @@ export class ThreeOverlay implements CustomLayerInterface {
       if (dynamic) {
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       }
+      if (withColor) {
+        const attr = new THREE.InstancedBufferAttribute(new Float32Array(maxCount * 3), 3);
+        if (dynamic) attr.setUsage(THREE.DynamicDrawUsage);
+        m.instanceColor = attr;
+      }
       return m;
     };
 
     this.metroCarsMesh = makeInst(this.metroCarGeom, this.metroMat, MAX_METRO_CARS);
     this.busesMesh = makeInst(this.busGeom, this.busMat, MAX_BUSES);
     this.mmtsCarsMesh = makeInst(this.mmtsCarGeom, this.mmtsMat, MAX_MMTS_CARS);
-    this.headlightsMesh = makeInst(this.headlightGeom, this.headlightMat, MAX_HEADLIGHTS);
+
+    this.dayHaloMesh = makeInst(this.glowPlaneGeom, this.dayHaloMat, MAX_DAY_HALOS, true, false);
+    this.dayHaloMesh.renderOrder = 1;
+
+    this.nightGlowsMesh = makeInst(this.glowPlaneGeom, this.nightGlowMat, MAX_NIGHT_GLOWS);
+    this.nightGlowsMesh.renderOrder = 2;
+    this.nightGlowsMesh.visible = false;
+
+    this.headlightsMesh = makeInst(this.headlightGeom, this.headlightMat, MAX_HEADLIGHTS, true, false);
     this.headlightsMesh.renderOrder = 4;
     this.headlightsMesh.visible = false;
 
     this.metroStationsStdMesh = makeInst(this.stationStdGeom, this.stationMat, MAX_STATIONS_STD, false);
     this.metroStationsIntMesh = makeInst(this.stationIntGeom, this.stationMat, MAX_STATIONS_INT, false);
     this.mmtsStationsMesh = makeInst(this.stationStdGeom, this.stationMat, MAX_STATIONS_STD, false);
-    this.viaductPiersMesh = makeInst(this.viaductPierGeom, this.viaductPierMat, MAX_VIADUCT_PIERS, false);
-
-    // Ensure instanceColor buffers exist upfront with correct usage
-    const initColors = (mesh: THREE.InstancedMesh, count: number) => {
-      const c = new THREE.Color(0xffffff);
-      for (let i = 0; i < count; i++) {
-        mesh.setColorAt(i, c);
-      }
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    };
-    initColors(this.metroCarsMesh, 1);
-    initColors(this.busesMesh, 1);
-    initColors(this.mmtsCarsMesh, 1);
-    initColors(this.metroStationsStdMesh, 1);
-    initColors(this.metroStationsIntMesh, 1);
-    initColors(this.mmtsStationsMesh, 1);
+    this.viaductPiersMesh = makeInst(this.viaductPierGeom, this.viaductPierMat, MAX_VIADUCT_PIERS, false, false);
 
     this.selectionRingMesh = new THREE.Mesh(this.selectionRingGeom, this.selectionRingMat);
     this.selectionRingMesh.visible = false;
@@ -307,6 +439,8 @@ export class ThreeOverlay implements CustomLayerInterface {
 
     this.metroInfraGroup.add(this.viaductPiersMesh);
     this.scene.add(
+      this.dayHaloMesh,
+      this.nightGlowsMesh,
       this.metroCarsMesh,
       this.busesMesh,
       this.mmtsCarsMesh,
@@ -316,17 +450,6 @@ export class ThreeOverlay implements CustomLayerInterface {
       this.headlightsMesh,
       this.selectionRingMesh
     );
-
-    // Pre-seed common palette colors
-    [
-      DEFAULT_BUS_MOVING_COLOR,
-      DEFAULT_BUS_STOPPED_COLOR,
-      DEFAULT_MMTS_COLOR,
-      '#E31E24',
-      '#0066B3',
-      '#009B4D',
-      '#FFFFFF',
-    ].forEach((hex) => this.getColor(hex));
 
     if (initialSolar && initialPalette) {
       this.applyLighting(initialSolar, initialPalette);
@@ -340,6 +463,34 @@ export class ThreeOverlay implements CustomLayerInterface {
       this.colorCache.set(hex, col);
     }
     return col;
+  }
+
+  private resolveMetroKey(incomingHex: string): MetroLineKey {
+    const key = incomingHex || '#E31E24';
+    let line = this.metroKeyCache.get(key);
+    if (line) return line;
+
+    const c = this.getColor(key);
+    if (c.g > c.r && c.g > c.b) {
+      line = 'green';
+    } else if (c.b > c.r && c.b > c.g) {
+      line = 'blue';
+    } else {
+      line = 'red';
+    }
+    this.metroKeyCache.set(key, line);
+    return line;
+  }
+
+  public setLandmarkGroup(group: THREE.Group | null): void {
+    if (this.landmarkGroup) {
+      this.scene.remove(this.landmarkGroup);
+    }
+    this.landmarkGroup = group;
+    if (group) {
+      this.scene.add(group);
+    }
+    this.map?.triggerRepaint();
   }
 
   public onAdd(map: MaplibreMap, gl: WebGL2RenderingContext): void {
@@ -357,7 +508,7 @@ export class ThreeOverlay implements CustomLayerInterface {
     if (this.mmtsShapes.length > 0) this.rebuildMmtsInfra();
     this.stationsDirty = true;
     this.vehiclesDirty = true;
-    this.applyVisibility();
+    this.updateZoomVisibility(map.getZoom());
   }
 
   public onRemove(): void {
@@ -374,18 +525,20 @@ export class ThreeOverlay implements CustomLayerInterface {
     this.stationStdGeom.dispose();
     this.stationIntGeom.dispose();
     this.headlightGeom.dispose();
+    this.glowPlaneGeom.dispose();
     this.selectionRingGeom.dispose();
     this.viaductPierGeom.dispose();
+    this.glowTex.dispose();
 
     this.metroMat.dispose();
     this.busMat.dispose();
     this.mmtsMat.dispose();
     this.viaductDeckMat.dispose();
     this.viaductPierMat.dispose();
-    this.railBedMat.dispose();
-    this.mmtsStripeMat.dispose();
     this.stationMat.dispose();
     this.headlightMat.dispose();
+    this.nightGlowMat.dispose();
+    this.dayHaloMat.dispose();
     this.selectionRingMat.dispose();
 
     this.renderer?.dispose();
@@ -495,7 +648,7 @@ export class ThreeOverlay implements CustomLayerInterface {
         y: MMTS_RAIL_TOP_M + 0.04,
         z: sz,
         isInterchange: false,
-        color: DEFAULT_MMTS_COLOR,
+        color: MMTS_DAY,
       };
     });
 
@@ -506,7 +659,7 @@ export class ThreeOverlay implements CustomLayerInterface {
 
   public setVisibility(vis: LayerVisibility): void {
     this.visibility = { ...vis };
-    this.applyVisibility();
+    this.updateZoomVisibility(this.map ? this.map.getZoom() : this.lastZoom);
     this.vehiclesDirty = true;
     this.map?.triggerRepaint();
   }
@@ -557,41 +710,67 @@ export class ThreeOverlay implements CustomLayerInterface {
     } else {
       this._sunVec.normalize();
     }
+
+    const n = clamp01(solar.nightFactor);
+    this.nightFactor = n;
+    this.windowGlow = palette.windowGlow;
+
     this.sunLight.position.copy(this._sunVec).multiplyScalar(400);
-    this.sunLight.color.setHex(palette.threeSunColor);
-    // Keep Three.js vehicle lighting rich at night so instanced transit colors glow cleanly against dark buildings
-    const nightBoost = clamp01((palette.windowGlow - 0.2) / 0.8);
-    this.sunLight.intensity = palette.threeSunIntensity + nightBoost * 0.65;
+    // Slightly neutralize moonlight tint at night so Red/Blue/Green/Amber vehicle hues stay pure and vivid
+    this.sunLight.color.setHex(palette.threeSunColor).lerp(this._white, n * 0.45);
+    this.sunLight.intensity = palette.threeSunIntensity + n * 0.75;
 
     this.hemiLight.color.setHex(palette.threeHemiSky);
     this.hemiLight.groundColor.setHex(palette.threeHemiGround);
-    this.hemiLight.intensity = Math.max(palette.threeHemiIntensity, 0.95 + nightBoost * 0.95);
+    this.hemiLight.intensity = Math.max(palette.threeHemiIntensity, 0.95 + n * 1.05);
 
     this.viaductDeckMat.color.setHex(palette.viaductDeckColor);
     this.viaductDeckMat.opacity = palette.viaductOpacity;
     this.viaductPierMat.color.setHex(palette.viaductDeckColor).multiplyScalar(0.88);
     this.viaductPierMat.opacity = palette.viaductOpacity * 0.96;
 
-    this.railBedMat.color.setHex(palette.railColor);
-    this.railBedMat.opacity = palette.railOpacity;
-
-    this.windowGlow = palette.windowGlow;
-
-    // Brighten luminous Metro guideway strips & MMTS rails as night falls
+    // Brighten luminous Metro guideway strips as night falls
     const stripeOpacity = lerp(0.88, 1.0, clamp01((palette.windowGlow - 0.15) / 0.85));
     for (const m of this.metroStripeMats) m.opacity = stripeOpacity;
-    this.mmtsStripeMat.opacity = lerp(0.82, 0.98, clamp01((palette.windowGlow - 0.15) / 0.85));
 
-    // Keep emissive strictly subtle so instance colors (Red/Blue/Green/Saffron/Teal) never wash out to white
-    this.metroMat.emissive.setRGB(nightBoost * 0.05, nightBoost * 0.05, nightBoost * 0.06);
-    this.busMat.emissive.setRGB(0.05 + nightBoost * 0.08, 0.02 + nightBoost * 0.03, 0.01);
-    this.mmtsMat.emissive.setRGB(0.03 + nightBoost * 0.08, 0.14 + nightBoost * 0.22, 0.17 + nightBoost * 0.26);
-    this.stationMat.emissive.setRGB(nightBoost * 0.06, nightBoost * 0.06, nightBoost * 0.06);
+    // Keep emissive strictly subtle so instance colors shine vivid with zero white washout
+    this.metroMat.emissive.setRGB(n * 0.08, n * 0.08, n * 0.09);
+    this.busMat.emissive.setRGB(0.04 + n * 0.12, 0.02 + n * 0.07, 0.01 + n * 0.02);
+    this.mmtsMat.emissive.setRGB(n * 0.14, n * 0.16, n * 0.18);
+    this.stationMat.emissive.setRGB(n * 0.06, n * 0.06, n * 0.06);
 
-    // Headlight glow pools fade smoothly in from golden hour/dusk into night
-    const hlAlpha = clamp01((palette.windowGlow - 0.3) / 0.45) * 0.95;
+    // Smooth incandescent additive night glow halos
+    const nightGlowAlpha = smoothstep(0.08, 0.72, n) * 1.0;
+    this.nightGlowMat.opacity = nightGlowAlpha;
+    this.nightGlowsMesh.visible = nightGlowAlpha > 0.005;
+
+    // Subtle dark daytime contact shadow under moving buses so vermilion pops against limestone roads
+    const dayHaloAlpha = 0.36 * (1 - n);
+    this.dayHaloMat.opacity = dayHaloAlpha;
+    this.dayHaloMesh.visible = this.visibility.bus && dayHaloAlpha > 0.01;
+
+    // Headlight glow beams fade in smoothly for close-up dusk/night views
+    const hlAlpha = clamp01((palette.windowGlow - 0.3) / 0.45) * 0.9;
     this.headlightMat.opacity = hlAlpha;
-    this.headlightsMesh.visible = hlAlpha > 0.01;
+    const zoom = this.map ? this.map.getZoom() : this.lastZoom;
+    this.headlightsMesh.visible = hlAlpha > 0.01 && zoom >= OVERVIEW_HANDOFF_ZOOM;
+
+    const isNightPalette = n > 0.45;
+    const emitNightGlow = n > 0.08;
+    const emitDayHalo = n < 0.96;
+    const emitHeadlights = palette.windowGlow > 0.35;
+    if (
+      isNightPalette !== this.lastIsNightPalette ||
+      emitNightGlow !== this.lastEmitNightGlow ||
+      emitDayHalo !== this.lastEmitDayHalo ||
+      emitHeadlights !== this.lastEmitHeadlights
+    ) {
+      this.lastIsNightPalette = isNightPalette;
+      this.lastEmitNightGlow = emitNightGlow;
+      this.lastEmitDayHalo = emitDayHalo;
+      this.lastEmitHeadlights = emitHeadlights;
+      this.vehiclesDirty = true;
+    }
   }
 
   public pickAtScreenPoint(
@@ -660,17 +839,24 @@ export class ThreeOverlay implements CustomLayerInterface {
     return bestTarget;
   }
 
-  private applyVisibility(): void {
-    this.metroInfraGroup.visible = this.visibility.metro;
+  private updateZoomVisibility(zoom: number): void {
+    const showInfra = zoom >= OVERVIEW_HANDOFF_ZOOM;
+    const showPiers = zoom >= PIERS_HANDOFF_ZOOM;
+
+    this.metroInfraGroup.visible = this.visibility.metro && showInfra;
+    this.viaductPiersMesh.visible = this.visibility.metro && showPiers;
     this.metroCarsMesh.visible = this.visibility.metro;
-    this.metroStationsStdMesh.visible = this.visibility.metro;
-    this.metroStationsIntMesh.visible = this.visibility.metro;
+    this.metroStationsStdMesh.visible = this.visibility.metro && showInfra;
+    this.metroStationsIntMesh.visible = this.visibility.metro && showInfra;
 
     this.busesMesh.visible = this.visibility.bus;
+    this.dayHaloMesh.visible = this.visibility.bus && this.dayHaloMat.opacity > 0.01;
 
-    this.mmtsInfraGroup.visible = this.visibility.mmts;
+    this.mmtsInfraGroup.visible = false;
     this.mmtsCarsMesh.visible = this.visibility.mmts;
-    this.mmtsStationsMesh.visible = this.visibility.mmts;
+    this.mmtsStationsMesh.visible = this.visibility.mmts && showInfra;
+
+    this.headlightsMesh.visible = this.headlightMat.opacity > 0.01 && showInfra;
   }
 
   private rebuildMetroInfra(): void {
@@ -728,11 +914,17 @@ export class ThreeOverlay implements CustomLayerInterface {
           if (!pierCells.has(cellKey)) {
             pierCells.add(cellKey);
             const yaw = -Math.atan2(bx - ax, -(bz - az));
-            this._pos.set(px, 0, pz);
-            this._quat.setFromAxisAngle(this._yAxis, yaw);
-            this._scale.set(1, METRO_DECK_BOTTOM_M + 0.12, 1);
-            this._mat.compose(this._pos, this._quat, this._scale);
-            this.viaductPiersMesh.setMatrixAt(pierIdx++, this._mat);
+            writeYawMatrix(
+              this.viaductPiersMesh,
+              pierIdx++,
+              px,
+              0,
+              pz,
+              yaw,
+              1,
+              METRO_DECK_BOTTOM_M + 0.12,
+              1
+            );
           }
           accum += pierStepM;
         }
@@ -786,41 +978,17 @@ export class ThreeOverlay implements CustomLayerInterface {
     }
   }
 
+  /**
+   * MMTS ground railway tracks are rendered cleanly by MapLibre's `mmts-line` vector layer;
+   * keep this group empty so no thick 3D slab competes with the slim crisp steel rail.
+   */
   private rebuildMmtsInfra(): void {
     while (this.mmtsInfraGroup.children.length > 0) {
       this.mmtsInfraGroup.remove(this.mmtsInfraGroup.children[0]);
     }
     for (const g of this.mmtsInfraGeoms) g.dispose();
     this.mmtsInfraGeoms = [];
-    if (this.mmtsShapes.length === 0) return;
-
-    const polylines: Array<Array<[number, number]>> = [];
-    for (const shape of this.mmtsShapes) {
-      if (shape.coords.length < 2) continue;
-      const pts: Array<[number, number]> = new Array(shape.coords.length);
-      for (let i = 0; i < shape.coords.length; i++) {
-        pts[i] = [lngToLocalX(shape.coords[i][0]), latToLocalZ(shape.coords[i][1])];
-      }
-      polylines.push(pts);
-    }
-
-    const bedGeom = createRibbonGeometry(polylines, 5.4, 0.04, MMTS_RAIL_TOP_M, 0);
-    this.mmtsInfraGeoms.push(bedGeom);
-    const bedMesh = new THREE.Mesh(bedGeom, this.railBedMat);
-    bedMesh.frustumCulled = false;
-    this.mmtsInfraGroup.add(bedMesh);
-
-    const stripeGeom = createRibbonGeometry(
-      polylines,
-      3.4,
-      MMTS_RAIL_TOP_M + 0.02,
-      MMTS_RAIL_TOP_M + 0.16,
-      0
-    );
-    this.mmtsInfraGeoms.push(stripeGeom);
-    const stripeMesh = new THREE.Mesh(stripeGeom, this.mmtsStripeMat);
-    stripeMesh.frustumCulled = false;
-    this.mmtsInfraGroup.add(stripeMesh);
+    this.mmtsInfraGroup.visible = false;
   }
 
   private getZoomScales(zoom: number): {
@@ -829,98 +997,125 @@ export class ThreeOverlay implements CustomLayerInterface {
     trainLengthScale: number;
     stationScale: number;
   } {
-    // 0 at zoom >= 16.5 (true 1:1 physical meters inside road lanes/tracks), 1 at zoom <= 11.8 (city pulse overview)
+    const mpp = (40075016.7 * Math.cos((17.4239 * Math.PI) / 180)) / (512 * Math.pow(2, zoom));
+    const busScale = Math.min(6.5, Math.max(1.0, (7.0 * mpp) / BUS_LENGTH_M));
+    const trainScale = Math.max(1.0, (24.0 * mpp) / 42.0);
+    const trainLengthScale = Math.min(trainScale, 3.6);
+    const trainWidthScale = Math.min(trainScale * 1.15, 4.2);
+
     const t = clamp01((16.5 - zoom) / (16.5 - 11.8));
     const smooth = t * t * (3 - 2 * t);
-    return {
-      busScale: lerp(1.0, 5.2, smooth),
-      trainWidthScale: lerp(1.0, 3.8, smooth),
-      trainLengthScale: lerp(1.0, 1.85, smooth),
-      stationScale: lerp(1.0, 2.35, smooth),
-    };
+    const stationScale = lerp(1.0, 2.1, smooth);
+
+    return { busScale, trainWidthScale, trainLengthScale, stationScale };
   }
 
   private flushStations(stationScale: number): void {
     let mStd = 0;
     let mInt = 0;
+    const hScale = lerp(1.0, 1.45, clamp01(stationScale - 1));
     for (let i = 0; i < this.metroStations.length; i++) {
       const s = this.metroStations[i];
       this._pos.set(s.x, s.y, s.z);
       this._quat.identity();
-      this._scale.set(stationScale, lerp(1.0, 1.45, clamp01(stationScale - 1)), stationScale);
+      this._scale.set(stationScale, hScale, stationScale);
       this._mat.compose(this._pos, this._quat, this._scale);
       const col = this.getColor(s.color);
       if (s.isInterchange) {
         if (mInt >= MAX_STATIONS_INT) continue;
         this.metroStationsIntMesh.setMatrixAt(mInt, this._mat);
-        this.metroStationsIntMesh.setColorAt(mInt, col);
+        writeColor(this.metroStationsIntMesh, mInt, col);
         mInt++;
       } else {
         if (mStd >= MAX_STATIONS_STD) continue;
         this.metroStationsStdMesh.setMatrixAt(mStd, this._mat);
-        this.metroStationsStdMesh.setColorAt(mStd, col);
+        writeColor(this.metroStationsStdMesh, mStd, col);
         mStd++;
       }
     }
     this.metroStationsStdMesh.count = mStd;
     this.metroStationsStdMesh.instanceMatrix.needsUpdate = true;
-    if (this.metroStationsStdMesh.instanceColor) this.metroStationsStdMesh.instanceColor.needsUpdate = true;
+    this.metroStationsStdMesh.instanceColor!.needsUpdate = true;
 
     this.metroStationsIntMesh.count = mInt;
     this.metroStationsIntMesh.instanceMatrix.needsUpdate = true;
-    if (this.metroStationsIntMesh.instanceColor) this.metroStationsIntMesh.instanceColor.needsUpdate = true;
+    this.metroStationsIntMesh.instanceColor!.needsUpdate = true;
 
     let mmCount = 0;
+    const mmtsCol = this.getColor(MMTS_DAY);
+    const mmtsScale = stationScale * 0.72;
     for (let i = 0; i < this.mmtsStations.length && mmCount < MAX_STATIONS_STD; i++) {
       const s = this.mmtsStations[i];
       this._pos.set(s.x, s.y, s.z);
       this._quat.identity();
-      this._scale.set(stationScale * 0.85, 1.0, stationScale * 0.85);
+      this._scale.set(mmtsScale, 0.85, mmtsScale);
       this._mat.compose(this._pos, this._quat, this._scale);
       this.mmtsStationsMesh.setMatrixAt(mmCount, this._mat);
-      this.mmtsStationsMesh.setColorAt(mmCount, this.getColor(s.color));
+      writeColor(this.mmtsStationsMesh, mmCount, mmtsCol);
       mmCount++;
     }
     this.mmtsStationsMesh.count = mmCount;
     this.mmtsStationsMesh.instanceMatrix.needsUpdate = true;
-    if (this.mmtsStationsMesh.instanceColor) this.mmtsStationsMesh.instanceColor.needsUpdate = true;
+    this.mmtsStationsMesh.instanceColor!.needsUpdate = true;
 
     this.stationsDirty = false;
   }
 
-  private flushVehicles(scales: {
-    busScale: number;
-    trainWidthScale: number;
-    trainLengthScale: number;
-  }): void {
+  private flushVehicles(
+    scales: {
+      busScale: number;
+      trainWidthScale: number;
+      trainLengthScale: number;
+    },
+    zoom: number
+  ): void {
     this.pickPoints.length = 0;
-    const emitHeadlights = this.windowGlow > 0.35;
+    const isNight = this.nightFactor > 0.45;
+    const emitNightGlow = this.nightFactor > 0.08;
+    const emitDayHalo = this.nightFactor < 0.96;
+    const emitHeadlights = this.windowGlow > 0.35 && zoom >= OVERVIEW_HANDOFF_ZOOM;
+
     let hlIdx = 0;
+    let glowIdx = 0;
+    let haloIdx = 0;
 
     // --- Metro articulated trains ---
     let metroIdx = 0;
     if (this.visibility.metro) {
+      const metroYScale = lerp(1.0, 2.2, clamp01((scales.trainWidthScale - 1) / 2.8));
+      const metroCarW = METRO_CAR_WIDTH_M * scales.trainWidthScale;
+      const metroCarL = METRO_CAR_LENGTH_M * scales.trainLengthScale;
+      const metroGlowW = metroCarW * 3.2;
+      const metroGlowL = metroCarL * 6.0;
+
       for (let i = 0; i < this.metroPoses.length; i++) {
         const pose = this.metroPoses[i];
         const baseY = pose.altitudeM > 0 ? pose.altitudeM : METRO_DECK_TOP_M + 0.1;
-        const col = this.getColor(pose.color || '#E31E24');
+        const lineKey = this.resolveMetroKey(pose.color);
+        const bodyCol = isNight ? this.cMetroNight[lineKey] : this.cMetroDay[lineKey];
+        const glowCol = this.cMetroNight[lineKey];
         const cars = pose.cars;
 
         if (cars && cars.length > 0) {
+          const midCar = cars.length >= 3 ? Math.floor(cars.length / 2) : 0;
           for (let c = 0; c < cars.length && metroIdx < MAX_METRO_CARS; c++) {
             const [clng, clat, cbearing] = cars[c];
             const lx = lngToLocalX(clng);
             const lz = latToLocalZ(clat);
-            this._pos.set(lx, baseY, lz);
-            this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(cbearing));
-            this._scale.set(
+            const yaw = bearingDegToLocalYaw(cbearing);
+
+            writeYawMatrix(
+              this.metroCarsMesh,
+              metroIdx,
+              lx,
+              baseY,
+              lz,
+              yaw,
               scales.trainWidthScale,
-              lerp(1.0, 2.2, clamp01((scales.trainWidthScale - 1) / 2.8)),
+              metroYScale,
               scales.trainLengthScale
             );
-            this._mat.compose(this._pos, this._quat, this._scale);
-            this.metroCarsMesh.setMatrixAt(metroIdx, this._mat);
-            this.metroCarsMesh.setColorAt(metroIdx, col);
+            writeColor(this.metroCarsMesh, metroIdx, bodyCol);
             metroIdx++;
 
             this.pickPoints.push({
@@ -932,19 +1127,53 @@ export class ThreeOverlay implements CustomLayerInterface {
               z: lz,
             });
 
+            if (c === midCar && emitNightGlow && glowIdx < MAX_NIGHT_GLOWS) {
+              writeYawMatrix(
+                this.nightGlowsMesh,
+                glowIdx,
+                lx,
+                METRO_DECK_TOP_M + 0.55,
+                lz,
+                yaw,
+                metroGlowW,
+                1,
+                metroGlowL
+              );
+              writeColor(this.nightGlowsMesh, glowIdx, glowCol);
+              glowIdx++;
+            }
+
             if (c === 0 && emitHeadlights && hlIdx < MAX_HEADLIGHTS) {
-              this.headlightsMesh.setMatrixAt(hlIdx++, this._mat);
+              writeYawMatrix(
+                this.headlightsMesh,
+                hlIdx++,
+                lx,
+                baseY,
+                lz,
+                yaw,
+                scales.trainWidthScale,
+                metroYScale,
+                scales.trainLengthScale
+              );
             }
           }
         } else if (metroIdx < MAX_METRO_CARS) {
           const lx = lngToLocalX(pose.lng);
           const lz = latToLocalZ(pose.lat);
-          this._pos.set(lx, baseY, lz);
-          this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(pose.bearing));
-          this._scale.set(scales.trainWidthScale, scales.trainWidthScale * 0.85, scales.trainLengthScale);
-          this._mat.compose(this._pos, this._quat, this._scale);
-          this.metroCarsMesh.setMatrixAt(metroIdx, this._mat);
-          this.metroCarsMesh.setColorAt(metroIdx, col);
+          const yaw = bearingDegToLocalYaw(pose.bearing);
+
+          writeYawMatrix(
+            this.metroCarsMesh,
+            metroIdx,
+            lx,
+            baseY,
+            lz,
+            yaw,
+            scales.trainWidthScale,
+            metroYScale,
+            scales.trainLengthScale
+          );
+          writeColor(this.metroCarsMesh, metroIdx, bodyCol);
           metroIdx++;
 
           this.pickPoints.push({
@@ -955,34 +1184,76 @@ export class ThreeOverlay implements CustomLayerInterface {
             y: baseY + 1.8,
             z: lz,
           });
+
+          if (emitNightGlow && glowIdx < MAX_NIGHT_GLOWS) {
+            writeYawMatrix(
+              this.nightGlowsMesh,
+              glowIdx,
+              lx,
+              METRO_DECK_TOP_M + 0.55,
+              lz,
+              yaw,
+              metroGlowW,
+              1,
+              metroGlowL
+            );
+            writeColor(this.nightGlowsMesh, glowIdx, glowCol);
+            glowIdx++;
+          }
+
           if (emitHeadlights && hlIdx < MAX_HEADLIGHTS) {
-            this.headlightsMesh.setMatrixAt(hlIdx++, this._mat);
+            writeYawMatrix(
+              this.headlightsMesh,
+              hlIdx++,
+              lx,
+              baseY,
+              lz,
+              yaw,
+              scales.trainWidthScale,
+              metroYScale,
+              scales.trainLengthScale
+            );
           }
         }
       }
     }
     this.metroCarsMesh.count = metroIdx;
     this.metroCarsMesh.instanceMatrix.needsUpdate = true;
-    if (this.metroCarsMesh.instanceColor) this.metroCarsMesh.instanceColor.needsUpdate = true;
+    this.metroCarsMesh.instanceColor!.needsUpdate = true;
 
     // --- TGSRTC live buses ---
     let busIdx = 0;
     if (this.visibility.bus) {
       const busYScale = lerp(1.0, 2.8, clamp01((scales.busScale - 1) / 4.2));
+      const dayBoost = !isNight && scales.busScale > 1.3 ? 1.24 : 1.0;
+      const bScaleXZ = Math.min(scales.busScale * dayBoost, 6.8);
+      const busLenScaled = BUS_LENGTH_M * bScaleXZ;
+      const busWidScaled = BUS_WIDTH_M * bScaleXZ;
+      const busGlowSize = busLenScaled * 5.2;
+      const busHaloLen = busLenScaled * 2.4;
+      const busHaloWid = busWidScaled * 3.2;
+      const movingCol = isNight ? this.cBusMovingNight : this.cBusMovingDay;
+      const parkedCol = isNight ? this.cBusParkedNight : this.cBusParkedDay;
+
       for (let i = 0; i < this.busPoses.length && busIdx < MAX_BUSES; i++) {
         const pose = this.busPoses[i];
         const baseY = pose.altitudeM > 0 ? pose.altitudeM : 0.05;
         const lx = lngToLocalX(pose.lng);
         const lz = latToLocalZ(pose.lat);
-        const hex = pose.color || (pose.moving ? DEFAULT_BUS_MOVING_COLOR : DEFAULT_BUS_STOPPED_COLOR);
-        const col = this.getColor(hex);
+        const yaw = bearingDegToLocalYaw(pose.bearing);
 
-        this._pos.set(lx, baseY, lz);
-        this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(pose.bearing));
-        this._scale.set(scales.busScale, busYScale, scales.busScale);
-        this._mat.compose(this._pos, this._quat, this._scale);
-        this.busesMesh.setMatrixAt(busIdx, this._mat);
-        this.busesMesh.setColorAt(busIdx, col);
+        writeYawMatrix(
+          this.busesMesh,
+          busIdx,
+          lx,
+          baseY,
+          lz,
+          yaw,
+          bScaleXZ,
+          busYScale,
+          bScaleXZ
+        );
+        writeColor(this.busesMesh, busIdx, pose.moving ? movingCol : parkedCol);
         busIdx++;
 
         this.pickPoints.push({
@@ -994,39 +1265,91 @@ export class ThreeOverlay implements CustomLayerInterface {
           z: lz,
         });
 
-        if (pose.moving && emitHeadlights && hlIdx < MAX_HEADLIGHTS) {
-          this.headlightsMesh.setMatrixAt(hlIdx++, this._mat);
+        // Only MOVING buses emit halos (parked buses stay dim & quiet)
+        if (pose.moving) {
+          if (emitNightGlow && glowIdx < MAX_NIGHT_GLOWS) {
+            writeYawMatrix(
+              this.nightGlowsMesh,
+              glowIdx,
+              lx,
+              0.6,
+              lz,
+              0,
+              busGlowSize,
+              1,
+              busGlowSize
+            );
+            writeColor(this.nightGlowsMesh, glowIdx, this.cBusMovingNight);
+            glowIdx++;
+          }
+          if (emitDayHalo && haloIdx < MAX_DAY_HALOS) {
+            writeYawMatrix(
+              this.dayHaloMesh,
+              haloIdx++,
+              lx,
+              0.08,
+              lz,
+              yaw,
+              busHaloWid,
+              1,
+              busHaloLen
+            );
+          }
+          if (emitHeadlights && hlIdx < MAX_HEADLIGHTS) {
+            writeYawMatrix(
+              this.headlightsMesh,
+              hlIdx++,
+              lx,
+              baseY,
+              lz,
+              yaw,
+              scales.busScale,
+              busYScale,
+              scales.busScale
+            );
+          }
         }
       }
     }
     this.busesMesh.count = busIdx;
     this.busesMesh.instanceMatrix.needsUpdate = true;
-    if (this.busesMesh.instanceColor) this.busesMesh.instanceColor.needsUpdate = true;
+    this.busesMesh.instanceColor!.needsUpdate = true;
 
     // --- MMTS suburban rail ---
     let mmtsIdx = 0;
     if (this.visibility.mmts) {
+      const mmtsWScale = scales.trainWidthScale * 1.4;
+      const mmtsLScale = scales.trainLengthScale * 1.08;
+      const mmtsYScale = lerp(1.3, 2.8, clamp01((scales.trainWidthScale - 1) / 2.8));
+      const mmtsGlowW = MMTS_CAR_WIDTH_M * mmtsWScale * 2.8;
+      const mmtsGlowL = MMTS_CAR_LENGTH_M * mmtsLScale * 6.0;
+      const mmtsBodyCol = isNight ? this.cMmtsNight : this.cMmtsDay;
+
       for (let i = 0; i < this.mmtsPoses.length; i++) {
         const pose = this.mmtsPoses[i];
         const baseY = pose.altitudeM > 0 ? pose.altitudeM : MMTS_RAIL_TOP_M + 0.05;
-        const col = this.getColor(pose.color || DEFAULT_MMTS_COLOR);
         const cars = pose.cars;
 
         if (cars && cars.length > 0) {
+          const midCar = cars.length >= 3 ? Math.floor(cars.length / 2) : 0;
           for (let c = 0; c < cars.length && mmtsIdx < MAX_MMTS_CARS; c++) {
             const [clng, clat, cbearing] = cars[c];
             const lx = lngToLocalX(clng);
             const lz = latToLocalZ(clat);
-            this._pos.set(lx, baseY, lz);
-            this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(cbearing));
-            this._scale.set(
-              scales.trainWidthScale * 1.4,
-              lerp(1.3, 2.8, clamp01((scales.trainWidthScale - 1) / 2.8)),
-              scales.trainLengthScale * 1.08
+            const yaw = bearingDegToLocalYaw(cbearing);
+
+            writeYawMatrix(
+              this.mmtsCarsMesh,
+              mmtsIdx,
+              lx,
+              baseY,
+              lz,
+              yaw,
+              mmtsWScale,
+              mmtsYScale,
+              mmtsLScale
             );
-            this._mat.compose(this._pos, this._quat, this._scale);
-            this.mmtsCarsMesh.setMatrixAt(mmtsIdx, this._mat);
-            this.mmtsCarsMesh.setColorAt(mmtsIdx, col);
+            writeColor(this.mmtsCarsMesh, mmtsIdx, mmtsBodyCol);
             mmtsIdx++;
 
             this.pickPoints.push({
@@ -1037,19 +1360,54 @@ export class ThreeOverlay implements CustomLayerInterface {
               y: baseY + 2.0,
               z: lz,
             });
+
+            if (c === midCar && emitNightGlow && glowIdx < MAX_NIGHT_GLOWS) {
+              writeYawMatrix(
+                this.nightGlowsMesh,
+                glowIdx,
+                lx,
+                0.85,
+                lz,
+                yaw,
+                mmtsGlowW,
+                1,
+                mmtsGlowL
+              );
+              writeColor(this.nightGlowsMesh, glowIdx, this.cMmtsGlowNight);
+              glowIdx++;
+            }
+
             if (c === 0 && emitHeadlights && hlIdx < MAX_HEADLIGHTS) {
-              this.headlightsMesh.setMatrixAt(hlIdx++, this._mat);
+              writeYawMatrix(
+                this.headlightsMesh,
+                hlIdx++,
+                lx,
+                baseY,
+                lz,
+                yaw,
+                mmtsWScale,
+                mmtsYScale,
+                mmtsLScale
+              );
             }
           }
         } else if (mmtsIdx < MAX_MMTS_CARS) {
           const lx = lngToLocalX(pose.lng);
           const lz = latToLocalZ(pose.lat);
-          this._pos.set(lx, baseY, lz);
-          this._quat.setFromAxisAngle(this._yAxis, bearingDegToLocalYaw(pose.bearing));
-          this._scale.set(scales.trainWidthScale, scales.trainWidthScale * 0.85, scales.trainLengthScale);
-          this._mat.compose(this._pos, this._quat, this._scale);
-          this.mmtsCarsMesh.setMatrixAt(mmtsIdx, this._mat);
-          this.mmtsCarsMesh.setColorAt(mmtsIdx, col);
+          const yaw = bearingDegToLocalYaw(pose.bearing);
+
+          writeYawMatrix(
+            this.mmtsCarsMesh,
+            mmtsIdx,
+            lx,
+            baseY,
+            lz,
+            yaw,
+            mmtsWScale,
+            mmtsYScale,
+            mmtsLScale
+          );
+          writeColor(this.mmtsCarsMesh, mmtsIdx, mmtsBodyCol);
           mmtsIdx++;
 
           this.pickPoints.push({
@@ -1060,18 +1418,53 @@ export class ThreeOverlay implements CustomLayerInterface {
             y: baseY + 2.0,
             z: lz,
           });
+
+          if (emitNightGlow && glowIdx < MAX_NIGHT_GLOWS) {
+            writeYawMatrix(
+              this.nightGlowsMesh,
+              glowIdx,
+              lx,
+              0.85,
+              lz,
+              yaw,
+              mmtsGlowW,
+              1,
+              mmtsGlowL
+            );
+            writeColor(this.nightGlowsMesh, glowIdx, this.cMmtsGlowNight);
+            glowIdx++;
+          }
+
           if (emitHeadlights && hlIdx < MAX_HEADLIGHTS) {
-            this.headlightsMesh.setMatrixAt(hlIdx++, this._mat);
+            writeYawMatrix(
+              this.headlightsMesh,
+              hlIdx++,
+              lx,
+              baseY,
+              lz,
+              yaw,
+              mmtsWScale,
+              mmtsYScale,
+              mmtsLScale
+            );
           }
         }
       }
     }
     this.mmtsCarsMesh.count = mmtsIdx;
     this.mmtsCarsMesh.instanceMatrix.needsUpdate = true;
-    if (this.mmtsCarsMesh.instanceColor) this.mmtsCarsMesh.instanceColor.needsUpdate = true;
+    this.mmtsCarsMesh.instanceColor!.needsUpdate = true;
+
+    this.nightGlowsMesh.count = glowIdx;
+    this.nightGlowsMesh.instanceMatrix.needsUpdate = true;
+    this.nightGlowsMesh.instanceColor!.needsUpdate = true;
+
+    this.dayHaloMesh.count = haloIdx;
+    this.dayHaloMesh.instanceMatrix.needsUpdate = true;
 
     this.headlightsMesh.count = hlIdx;
     this.headlightsMesh.instanceMatrix.needsUpdate = true;
+
     this.vehiclesDirty = false;
   }
 
@@ -1087,11 +1480,14 @@ export class ThreeOverlay implements CustomLayerInterface {
     const zoomChanged = Math.abs(zoom - this.lastZoom) > 0.015;
     if (zoomChanged || this.stationsDirty || this.vehiclesDirty) {
       const scales = this.getZoomScales(zoom);
+      if (zoomChanged) {
+        this.updateZoomVisibility(zoom);
+      }
       if (zoomChanged || this.stationsDirty) {
         this.flushStations(scales.stationScale);
       }
       if (zoomChanged || this.vehiclesDirty) {
-        this.flushVehicles(scales);
+        this.flushVehicles(scales, zoom);
       }
       this.lastZoom = zoom;
     }

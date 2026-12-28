@@ -6,7 +6,7 @@ City buses, metro and MMTS trains of Hyderabad, moving on one 3D map.
 - **Metro:** placed by the current timetable. There is no public live feed.
 - **MMTS:** placed by the 2019 to 2020 timetable, the newest one that is openly available. Times may be off.
 
-Click a vehicle to follow it, or a station to see what comes next. Every panel says where its information comes from.
+Click a vehicle to follow it, or a station to see what comes next. The map opens in a night look (with warm glow from moving buses, metro corridors, Charminar, the Buddha statue, and the Secretariat); tap the IST clock to switch between Night, Real time, and Day lighting without moving the vehicles. Every panel says where its information comes from, and the bus count shows moving vehicles only.
 
 ## Run it
 

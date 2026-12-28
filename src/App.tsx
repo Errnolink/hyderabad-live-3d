@@ -21,7 +21,8 @@ import { MmtsSim } from './sim/mmtsSim';
 import { buildCityPalette } from './map/themePalette';
 import { MapView } from './map/MapView';
 import { ThreeOverlay } from './three/ThreeOverlay';
-import { HeaderMark } from './ui/HeaderMark';
+import { createHyderabadLandmarks, LandmarkRig } from './three/landmarks';
+import { HeaderMark, LightMode } from './ui/HeaderMark';
 import { LayerLedger } from './ui/LayerLedger';
 import { VehiclePanel } from './ui/VehiclePanel';
 import { StationPanel } from './ui/StationPanel';
@@ -72,10 +73,22 @@ function fetchMmtsOnce(): Promise<MmtsDataset | null> {
   return mmtsDataPromise;
 }
 
+/** Lighting-only solar state. Never used to position vehicles or departures. */
+function computeLightSolar(
+  now: Date,
+  mode: LightMode,
+  customHour: number
+): SolarState {
+  if (mode === 'night') return computeHyderabadSolarState(now, 21.5 * 3600);
+  if (mode === 'day') return computeHyderabadSolarState(now, 12.5 * 3600);
+  if (mode === 'custom') return computeHyderabadSolarState(now, customHour * 3600);
+  return computeHyderabadSolarState(now, null);
+}
+
 interface HydDebugHandle {
   map: () => MapView['map'] | null;
   counts: () => { metro: number; bus: number; busMoving: number; mmts: number };
-  setPreviewHour: (h: number | null) => void;
+  setLightMode: (mode: LightMode, customHour?: number) => void;
   setVisibility: (v: Partial<LayerVisibility>) => void;
   selectVehicleByKind: (kind: 'metro' | 'bus' | 'mmts') => SelectedTarget | null;
   selectStationByKind: (kind: 'metro' | 'mmts') => SelectedTarget | null;
@@ -95,6 +108,7 @@ export default function App() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapViewRef = useRef<MapView | null>(null);
   const overlayRef = useRef<ThreeOverlay | null>(null);
+  const landmarksRef = useRef<LandmarkRig | null>(null);
 
   const metroSimRef = useRef<MetroSim | null>(null);
   const busSimRef = useRef<BusSim | null>(null);
@@ -103,7 +117,8 @@ export default function App() {
   const visibilityRef = useRef<LayerVisibility>({ metro: true, bus: true, mmts: true });
   const selectionRef = useRef<SelectedTarget | null>(null);
   const followingRef = useRef<boolean>(false);
-  const previewHourRef = useRef<number | null>(null);
+  const lightModeRef = useRef<LightMode>('night');
+  const customLightHourRef = useRef<number>(21.5);
   const lastAtmosphereKeyRef = useRef<string>('');
   const lastPosesRef = useRef<{ metro: VehiclePose[]; bus: VehiclePose[]; mmts: VehiclePose[] }>({
     metro: [],
@@ -116,8 +131,13 @@ export default function App() {
     bus: true,
     mmts: true,
   });
-  const [previewHour, setPreviewHour] = useState<number | null>(null);
-  const [solar, setSolar] = useState<SolarState>(() => computeHyderabadSolarState());
+  // Opens in the night look at any hour; real time & day remain one click away (light only!)
+  const [lightMode, setLightMode] = useState<LightMode>('night');
+  const [customLightHour, setCustomLightHour] = useState<number>(21.5);
+  const [realSolar, setRealSolar] = useState<SolarState>(() => computeHyderabadSolarState());
+  const [lightSolar, setLightSolar] = useState<SolarState>(() =>
+    computeLightSolar(new Date(), 'night', 21.5)
+  );
   const [counts, setCounts] = useState({ metro: 0, bus: 0, busMoving: 0, mmts: 0 });
   const [bootMessage, setBootMessage] = useState<string | null>('Loading city networks');
 
@@ -133,32 +153,13 @@ export default function App() {
     info: StationInfo;
     departures: StationDeparture[];
   } | null>(null);
+
   const showPerf =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('perf') === '1';
   const [perfFps, setPerfFps] = useState<number | null>(null);
 
-  // Sync refs with state
-  useEffect(() => {
-    visibilityRef.current = visibility;
-    overlayRef.current?.setVisibility(visibility);
-  }, [visibility]);
-
-  useEffect(() => {
-    previewHourRef.current = previewHour;
-    const s = computeHyderabadSolarState(
-      new Date(),
-      previewHour !== null ? previewHour * 3600 : null
-    );
-    setSolar(s);
-    const palette = buildCityPalette(s);
-    applyCssTokens(palette);
-    mapViewRef.current?.applyAtmosphere(s, palette);
-    overlayRef.current?.applyLighting(s, palette);
-    lastAtmosphereKeyRef.current = `${Math.round(s.istSeconds / 30)}-${previewHour ?? 'live'}`;
-  }, [previewHour]);
-
-  const applyCssTokens = (palette: ReturnType<typeof buildCityPalette>) => {
+  const applyCssTokens = useCallback((palette: ReturnType<typeof buildCityPalette>) => {
     const root = document.documentElement.style;
     root.setProperty('--surface', palette.uiSurface);
     root.setProperty('--ink', palette.uiInk);
@@ -168,7 +169,35 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', palette.isDarkUi ? 'dark' : 'light');
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) metaTheme.setAttribute('content', palette.uiSurface);
-  };
+  }, []);
+
+  // Sync visibility to both Three.js and MapLibre GeoJSON rail/station layers
+  useEffect(() => {
+    visibilityRef.current = visibility;
+    overlayRef.current?.setVisibility(visibility);
+    mapViewRef.current?.setLayerVisibility(visibility);
+  }, [visibility]);
+
+  // Sync lighting ONLY (never moves Metro/MMTS/Buses!)
+  useEffect(() => {
+    lightModeRef.current = lightMode;
+    customLightHourRef.current = customLightHour;
+    const ls = computeLightSolar(new Date(), lightMode, customLightHour);
+    setLightSolar(ls);
+    const palette = buildCityPalette(ls);
+    applyCssTokens(palette);
+    mapViewRef.current?.applyAtmosphere(ls, palette);
+    overlayRef.current?.applyLighting(ls, palette);
+    landmarksRef.current?.updateLighting(ls.nightFactor);
+    lastAtmosphereKeyRef.current = `${lightMode}-${Math.round(ls.istSeconds / 30)}`;
+  }, [lightMode, customLightHour, applyCssTokens]);
+
+  const handleChangeLightMode = useCallback((mode: LightMode, customHour?: number) => {
+    setLightMode(mode);
+    if (typeof customHour === 'number' && Number.isFinite(customHour)) {
+      setCustomLightHour(customHour);
+    }
+  }, []);
 
   const clearSelection = useCallback(() => {
     selectionRef.current = null;
@@ -189,10 +218,8 @@ export default function App() {
     selectionRef.current = target;
     setSelection(target);
 
-    const s = computeHyderabadSolarState(
-      new Date(),
-      previewHourRef.current !== null ? previewHourRef.current * 3600 : null
-    );
+    // ALWAYS real current Hyderabad time for vehicles and departures
+    const real = computeHyderabadSolarState(new Date(), null);
     const nowMs = Date.now();
 
     if (target.type === 'vehicle') {
@@ -202,11 +229,11 @@ export default function App() {
 
       let details: VehicleDetails | null = null;
       if (target.kind === 'metro' && metroSimRef.current) {
-        details = metroSimRef.current.getVehicleDetails(target.id, s.istSeconds, s.istDayOfWeek);
+        details = metroSimRef.current.getVehicleDetails(target.id, real.istSeconds, real.istDayOfWeek);
       } else if (target.kind === 'bus' && busSimRef.current) {
         details = busSimRef.current.getVehicleDetails(target.id, nowMs);
       } else if (target.kind === 'mmts' && mmtsSimRef.current) {
-        details = mmtsSimRef.current.getVehicleDetails(target.id, s.istSeconds, s.istDayOfWeek);
+        details = mmtsSimRef.current.getVehicleDetails(target.id, real.istSeconds, real.istDayOfWeek);
       }
 
       setSelectedVehicle(details);
@@ -229,8 +256,8 @@ export default function App() {
         if (info) {
           departures = metroSimRef.current.getUpcomingDepartures(
             info.id,
-            s.istSeconds,
-            s.istDayOfWeek,
+            real.istSeconds,
+            real.istDayOfWeek,
             5
           );
         }
@@ -239,8 +266,8 @@ export default function App() {
         if (info) {
           departures = mmtsSimRef.current.getUpcomingDepartures(
             info.id,
-            s.istSeconds,
-            s.istDayOfWeek,
+            real.istSeconds,
+            real.istDayOfWeek,
             5
           );
         }
@@ -257,11 +284,9 @@ export default function App() {
     }
   }, [clearSelection]);
 
-  // Keep a ref to latest selectTarget for MapView click listener
   const selectTargetRef = useRef(selectTarget);
   selectTargetRef.current = selectTarget;
 
-  // Main lifecycle: mount MapLibre + ThreeOverlay, load prepared datasets, poll buses, run 60 FPS loop
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -271,28 +296,35 @@ export default function App() {
     let busPollTimer = 0;
     let lastUiSyncMs = 0;
 
-    const initialSolar = computeHyderabadSolarState();
-    const initialPalette = buildCityPalette(initialSolar);
+    const initialNow = new Date();
+    const initialLight = computeLightSolar(initialNow, lightModeRef.current, customLightHourRef.current);
+    const initialPalette = buildCityPalette(initialLight);
     applyCssTokens(initialPalette);
 
-    const overlay = new ThreeOverlay(initialSolar, initialPalette);
+    const overlay = new ThreeOverlay(initialLight, initialPalette);
     overlayRef.current = overlay;
 
-    const mapView = new MapView(container, overlay, initialSolar, initialPalette, {
+    const landmarks = createHyderabadLandmarks();
+    landmarks.updateLighting(initialLight.nightFactor);
+    overlay.setLandmarkGroup(landmarks.group);
+    landmarksRef.current = landmarks;
+
+    const mapView = new MapView(container, overlay, initialLight, initialPalette, {
       onReady: () => {
         if (metroSimRef.current) {
-          overlay.setMetroData(
-            metroSimRef.current.getShapes(),
-            metroSimRef.current.getStations()
-          );
+          const ms = metroSimRef.current.getShapes();
+          const mst = metroSimRef.current.getStations();
+          overlay.setMetroData(ms, mst);
+          mapView.setNetworkOverlay({ metroShapes: ms, metroStations: mst });
         }
         if (mmtsSimRef.current) {
-          overlay.setMmtsData(
-            mmtsSimRef.current.getShapes(),
-            mmtsSimRef.current.getStations()
-          );
+          const rs = mmtsSimRef.current.getShapes();
+          const rst = mmtsSimRef.current.getStations();
+          overlay.setMmtsData(rs, rst);
+          mapView.setNetworkOverlay({ mmtsShapes: rs, mmtsStations: rst });
         }
         overlay.setVisibility(visibilityRef.current);
+        mapView.setLayerVisibility(visibilityRef.current);
       },
       onClick: (x, y, isTouch) => {
         if (!mapViewRef.current || !overlayRef.current) return;
@@ -312,21 +344,22 @@ export default function App() {
     });
     mapViewRef.current = mapView;
 
-    // Fetch prepared datasets in parallel (cached at module level across StrictMode remounts)
     const loadDatasets = async () => {
       try {
         const metroData = await fetchMetroOnce();
         if (!cancelled) {
           const metroSim = new MetroSim(metroData);
           metroSimRef.current = metroSim;
-          overlay.setMetroData(metroSim.getShapes(), metroSim.getStations());
+          const ms = metroSim.getShapes();
+          const mst = metroSim.getStations();
+          overlay.setMetroData(ms, mst);
+          mapView.setNetworkOverlay({ metroShapes: ms, metroStations: mst });
           setBootMessage('Loading road & rail networks');
         }
       } catch (err) {
         console.warn('Failed to load metro.json', err);
       }
 
-      // Load bus road graph + meta and MMTS in parallel
       const busLoad = Promise.all([fetchBusRoadsOnce(), fetchBusMetaOnce()])
         .then(([roadData, metaData]) => {
           if (cancelled) return;
@@ -347,7 +380,10 @@ export default function App() {
           if (cancelled || !mmtsData) return;
           const mmtsSim = new MmtsSim(mmtsData);
           mmtsSimRef.current = mmtsSim;
-          overlay.setMmtsData(mmtsSim.getShapes(), mmtsSim.getStations());
+          const rs = mmtsSim.getShapes();
+          const rst = mmtsSim.getStations();
+          overlay.setMmtsData(rs, rst);
+          mapView.setNetworkOverlay({ mmtsShapes: rs, mmtsStations: rst });
         })
         .catch((err) => {
           console.warn('Failed to load mmts.json', err);
@@ -395,39 +431,50 @@ export default function App() {
       void pollBusFeed();
     }, BUS_POLL_INTERVAL_MS);
 
-    // Animation loop: updates all active vehicle poses every frame for silky 60 FPS
-    let perfFrames = 0;
-    let perfStartMs = performance.now();
-    const tick = () => {
+    // Rolling FPS tracker ignoring >250ms background-tab/screenshot stalls
+    let lastRafMs = performance.now();
+    let perfSumMs = 0;
+    let perfCount = 0;
+    let perfReportMs = lastRafMs;
+
+    const tick = (rafMs: number) => {
       if (cancelled) return;
-      const now = new Date();
-      const nowMs = now.getTime();
-      if (showPerf) {
-        perfFrames++;
-        const perfNow = performance.now();
-        if (perfNow - perfStartMs >= 1000) {
-          setPerfFps(Math.round((perfFrames * 1000) / (perfNow - perfStartMs)));
-          perfFrames = 0;
-          perfStartMs = perfNow;
+      const dt = rafMs - lastRafMs;
+      lastRafMs = rafMs;
+
+      if (showPerf && dt > 0 && dt < 250) {
+        perfSumMs += dt;
+        perfCount++;
+        if (rafMs - perfReportMs >= 800 && perfCount > 0) {
+          setPerfFps(Math.round((perfCount * 1000) / perfSumMs));
+          perfSumMs = 0;
+          perfCount = 0;
+          perfReportMs = rafMs;
         }
       }
-      const overrideSec = previewHourRef.current !== null ? previewHourRef.current * 3600 : null;
-      const s = computeHyderabadSolarState(now, overrideSec);
 
-      // Update atmosphere every 30s of IST time (instant when scrubbed via previewHour effect)
-      const atmKey = `${Math.round(s.istSeconds / 30)}-${previewHourRef.current ?? 'live'}`;
-      if (atmKey !== lastAtmosphereKeyRef.current) {
-        lastAtmosphereKeyRef.current = atmKey;
-        const palette = buildCityPalette(s);
-        applyCssTokens(palette);
-        mapView.applyAtmosphere(s, palette);
-        overlay.applyLighting(s, palette);
-        setSolar(s);
+      const now = new Date();
+      const nowMs = now.getTime();
+      // REAL present time ALWAYS drives vehicles and departures
+      const real = computeHyderabadSolarState(now, null);
+
+      // Update live solar lighting only when in 'live' mode (every 30s)
+      if (lightModeRef.current === 'live') {
+        const atmKey = `live-${Math.round(real.istSeconds / 30)}`;
+        if (atmKey !== lastAtmosphereKeyRef.current) {
+          lastAtmosphereKeyRef.current = atmKey;
+          const palette = buildCityPalette(real);
+          applyCssTokens(palette);
+          mapView.applyAtmosphere(real, palette);
+          overlay.applyLighting(real, palette);
+          landmarksRef.current?.updateLighting(real.nightFactor);
+          setLightSolar(real);
+        }
       }
 
       const metroPoses =
         visibilityRef.current.metro && metroSimRef.current
-          ? metroSimRef.current.getActiveVehicles(s.istSeconds, s.istDayOfWeek)
+          ? metroSimRef.current.getActiveVehicles(real.istSeconds, real.istDayOfWeek)
           : [];
       const busPoses =
         visibilityRef.current.bus && busSimRef.current
@@ -435,13 +482,12 @@ export default function App() {
           : [];
       const mmtsPoses =
         visibilityRef.current.mmts && mmtsSimRef.current
-          ? mmtsSimRef.current.getActiveVehicles(s.istSeconds, s.istDayOfWeek)
+          ? mmtsSimRef.current.getActiveVehicles(real.istSeconds, real.istDayOfWeek)
           : [];
 
       lastPosesRef.current = { metro: metroPoses, bus: busPoses, mmts: mmtsPoses };
       overlay.updateVehicles(metroPoses, busPoses, mmtsPoses);
 
-      // Follow selected vehicle smoothly every frame
       const sel = selectionRef.current;
       if (sel && sel.type === 'vehicle') {
         const list =
@@ -455,14 +501,14 @@ export default function App() {
         }
       }
 
-      // Periodically sync quiet React UI counters and selected detail panel
       if (nowMs - lastUiSyncMs >= UI_SYNC_INTERVAL_MS) {
         lastUiSyncMs = nowMs;
+        setRealSolar(real);
         const metroCount = metroSimRef.current
-          ? metroSimRef.current.getActiveCount(s.istSeconds, s.istDayOfWeek)
+          ? metroSimRef.current.getActiveCount(real.istSeconds, real.istDayOfWeek)
           : 0;
         const mmtsCount = mmtsSimRef.current
-          ? mmtsSimRef.current.getActiveCount(s.istSeconds, s.istDayOfWeek)
+          ? mmtsSimRef.current.getActiveCount(real.istSeconds, real.istDayOfWeek)
           : 0;
         const busCounts = busSimRef.current
           ? busSimRef.current.getCounts()
@@ -477,11 +523,11 @@ export default function App() {
         if (sel && sel.type === 'vehicle') {
           let details: VehicleDetails | null = null;
           if (sel.kind === 'metro' && metroSimRef.current) {
-            details = metroSimRef.current.getVehicleDetails(sel.id, s.istSeconds, s.istDayOfWeek);
+            details = metroSimRef.current.getVehicleDetails(sel.id, real.istSeconds, real.istDayOfWeek);
           } else if (sel.kind === 'bus' && busSimRef.current) {
             details = busSimRef.current.getVehicleDetails(sel.id, nowMs);
           } else if (sel.kind === 'mmts' && mmtsSimRef.current) {
-            details = mmtsSimRef.current.getVehicleDetails(sel.id, s.istSeconds, s.istDayOfWeek);
+            details = mmtsSimRef.current.getVehicleDetails(sel.id, real.istSeconds, real.istDayOfWeek);
           }
           if (details) setSelectedVehicle(details);
         } else if (sel && sel.type === 'station') {
@@ -492,8 +538,8 @@ export default function App() {
                 info,
                 departures: metroSimRef.current.getUpcomingDepartures(
                   info.id,
-                  s.istSeconds,
-                  s.istDayOfWeek,
+                  real.istSeconds,
+                  real.istDayOfWeek,
                   5
                 ),
               });
@@ -505,8 +551,8 @@ export default function App() {
                 info,
                 departures: mmtsSimRef.current.getUpcomingDepartures(
                   info.id,
-                  s.istSeconds,
-                  s.istDayOfWeek,
+                  real.istSeconds,
+                  real.istDayOfWeek,
                   5
                 ),
               });
@@ -521,22 +567,18 @@ export default function App() {
 
     rafId = requestAnimationFrame(tick);
 
-    // Lightweight inspection handle for verification checks
     window.__hyd = {
       map: () => mapViewRef.current?.map ?? null,
       counts: () => {
-        const s = computeHyderabadSolarState(
-          new Date(),
-          previewHourRef.current !== null ? previewHourRef.current * 3600 : null
-        );
+        const real = computeHyderabadSolarState(new Date(), null);
         return {
-          metro: metroSimRef.current?.getActiveCount(s.istSeconds, s.istDayOfWeek) ?? 0,
+          metro: metroSimRef.current?.getActiveCount(real.istSeconds, real.istDayOfWeek) ?? 0,
           bus: busSimRef.current?.getCounts().total ?? 0,
           busMoving: busSimRef.current?.getCounts().moving ?? 0,
-          mmts: mmtsSimRef.current?.getActiveCount(s.istSeconds, s.istDayOfWeek) ?? 0,
+          mmts: mmtsSimRef.current?.getActiveCount(real.istSeconds, real.istDayOfWeek) ?? 0,
         };
       },
-      setPreviewHour: (h) => setPreviewHour(h),
+      setLightMode: (mode, hour) => handleChangeLightMode(mode, hour),
       setVisibility: (v) => setVisibility((prev) => ({ ...prev, ...v })),
       selectVehicleByKind: (kind) => {
         const list =
@@ -613,11 +655,14 @@ export default function App() {
       cancelAnimationFrame(rafId);
       window.clearInterval(busPollTimer);
       delete window.__hyd;
+      overlay.setLandmarkGroup(null);
+      landmarks.dispose();
+      landmarksRef.current = null;
       mapView.destroy();
       mapViewRef.current = null;
       overlayRef.current = null;
     };
-  }, [clearSelection]);
+  }, [applyCssTokens, clearSelection, handleChangeLightMode, showPerf]);
 
   const handleToggleLayer = useCallback((kind: keyof LayerVisibility) => {
     setVisibility((prev) => ({ ...prev, [kind]: !prev[kind] }));
@@ -638,9 +683,10 @@ export default function App() {
       <div ref={containerRef} className="map-container" />
 
       <HeaderMark
-        solar={solar}
-        previewHour={previewHour}
-        onChangePreviewHour={setPreviewHour}
+        realSolar={realSolar}
+        lightSolar={lightSolar}
+        lightMode={lightMode}
+        onChangeLightMode={handleChangeLightMode}
       />
 
       {bootMessage && <div className="boot-status">{bootMessage}</div>}

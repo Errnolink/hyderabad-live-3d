@@ -22,6 +22,17 @@ const MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+const COMPRESSIBLE_EXTS = new Set(['.json', '.js', '.mjs', '.css', '.html', '.svg']);
+const MAX_GZIP_FILE_BYTES = 6 * 1024 * 1024; // 6 MB cap for in-memory gzip cache
+
+interface GzipCacheEntry {
+  mtimeMs: number;
+  size: number;
+  compressed: Buffer;
+}
+
+const gzipCache = new Map<string, GzipCacheEntry>();
+
 function parsePort(argv: string[]): number {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -128,6 +139,52 @@ function resolveStaticFile(distDir: string, urlPath: string): string | null {
   return candidate;
 }
 
+function sendRawFile(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  filePath: string,
+  stat: fs.Stats,
+  contentType: string,
+  cacheControl: string,
+): void {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Length', stat.size);
+  res.setHeader('Cache-Control', cacheControl);
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end('Internal Server Error');
+    } else {
+      res.destroy();
+    }
+  });
+  stream.pipe(res);
+}
+
+function sendGzipBuffer(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  contentType: string,
+  cacheControl: string,
+  compressed: Buffer,
+): void {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Encoding', 'gzip');
+  res.setHeader('Content-Length', compressed.byteLength);
+  res.setHeader('Cache-Control', cacheControl);
+  res.end(req.method === 'HEAD' ? undefined : compressed);
+}
+
 function serveFile(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -144,28 +201,46 @@ function serveFile(
 
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const isCompressible = COMPRESSIBLE_EXTS.has(ext) && stat.size > 0 && stat.size <= MAX_GZIP_FILE_BYTES;
 
-    res.statusCode = 200;
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Length', stat.size);
-    res.setHeader('Cache-Control', cacheControl);
+    if (isCompressible) {
+      res.setHeader('Vary', 'Accept-Encoding');
 
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
+      if (acceptsGzip(req)) {
+        const cached = gzipCache.get(filePath);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          sendGzipBuffer(req, res, contentType, cacheControl, cached.compressed);
+          return;
+        }
+
+        fs.readFile(filePath, (readErr, raw) => {
+          if (readErr) {
+            if (!res.headersSent) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+              res.end('Internal Server Error');
+            }
+            return;
+          }
+
+          zlib.gzip(raw, (gzErr, compressed) => {
+            if (gzErr) {
+              sendRawFile(req, res, filePath, stat, contentType, cacheControl);
+              return;
+            }
+            gzipCache.set(filePath, {
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              compressed,
+            });
+            sendGzipBuffer(req, res, contentType, cacheControl, compressed);
+          });
+        });
+        return;
+      }
     }
 
-    const stream = fs.createReadStream(filePath);
-    stream.on('error', () => {
-      if (!res.headersSent) {
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        res.end('Internal Server Error');
-      } else {
-        res.destroy();
-      }
-    });
-    stream.pipe(res);
+    sendRawFile(req, res, filePath, stat, contentType, cacheControl);
   });
 }
 

@@ -22,6 +22,8 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
   busFeedLoading,
   hasSelection,
 }) => {
+  const parkedCount = Math.max(0, counts.bus - counts.busMoving);
+
   return (
     <aside
       className={`layer-ledger${hasSelection ? ' ledger-has-selection' : ''}`}
@@ -45,9 +47,9 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
           aria-pressed={visibility.metro}
         >
           <span className="swatch swatch-metro" aria-hidden="true">
-            <span style={{ backgroundColor: '#E31E24' }} />
-            <span style={{ backgroundColor: '#007ABB' }} />
-            <span style={{ backgroundColor: '#1F9A48' }} />
+            <span style={{ backgroundColor: '#FF2B35' }} />
+            <span style={{ backgroundColor: '#0098FF' }} />
+            <span style={{ backgroundColor: '#25D366' }} />
           </span>
           <span className="ledger-name">Metro</span>
           <span className="ledger-count">{counts.metro}</span>
@@ -59,6 +61,11 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
           className={`ledger-row${visibility.bus ? ' is-on' : ' is-off'}`}
           onClick={() => onToggle('bus')}
           aria-pressed={visibility.bus}
+          title={
+            counts.bus > 0
+              ? `${counts.busMoving.toLocaleString('en-IN')} moving, ${parkedCount.toLocaleString('en-IN')} parked (${counts.bus.toLocaleString('en-IN')} total)`
+              : undefined
+          }
         >
           <span className="swatch swatch-bus" aria-hidden="true" />
           <span className="ledger-name">Buses</span>
@@ -67,14 +74,14 @@ export const LayerLedger: React.FC<LayerLedgerProps> = ({
               ? '—'
               : busFeedLoading && counts.bus === 0
                 ? '…'
-                : counts.bus.toLocaleString('en-IN')}
+                : counts.busMoving.toLocaleString('en-IN')}
           </span>
           <span className="ledger-meta">
             {busFeedDown
               ? 'Offline'
               : busFeedAgeSec !== null && busFeedAgeSec !== undefined
-                ? `Live · ${Math.max(0, Math.round(busFeedAgeSec / 60))}m`
-                : 'Live'}
+                ? `Moving · ${Math.max(0, Math.round(busFeedAgeSec / 60))}m`
+                : 'Moving'}
           </span>
         </button>
 

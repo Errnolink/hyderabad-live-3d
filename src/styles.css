@@ -168,17 +168,58 @@ html[data-theme='dark'] .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
   margin-left: 2px;
 }
 
+.solar-panel {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 7px 9px;
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  width: 244px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.solar-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.solar-mode-btn {
+  border: 0;
+  border-right: 1px solid var(--rule);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 4px;
+  cursor: pointer;
+}
+
+.solar-mode-btn:last-child {
+  border-right: 0;
+}
+
+.solar-mode-btn.is-active {
+  background: var(--accent);
+  color: #101216;
+  font-weight: 600;
+}
+
+html[data-theme='light'] .solar-mode-btn.is-active {
+  color: #FFFFFF;
+}
+
 .solar-scrub {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 6px 10px;
-  box-shadow: var(--shadow);
-  pointer-events: auto;
-  width: 240px;
+  width: 100%;
 }
 
 .solar-scrub input[type='range'] {
@@ -298,16 +339,23 @@ html[data-theme='dark'] .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
 .swatch-bus {
   width: 18px;
   height: 8px;
-  background: #E86A24;
+  background: #FFB03A;
   border-radius: 1px;
+}
+
+html[data-theme='light'] .swatch-bus {
+  background: #E64A19;
 }
 
 .swatch-mmts {
   width: 18px;
-  height: 6px;
-  background: #1F7A8C;
-  border-top: 2px solid #D6E1E5;
+  height: 4px;
+  background: #ECF8FF;
   border-radius: 1px;
+}
+
+html[data-theme='light'] .swatch-mmts {
+  background: #0B6E7D;
 }
 
 .ledger-name {
