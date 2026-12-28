@@ -55,20 +55,20 @@ const MMTS_CAR_WIDTH_M = 3.1;
 // Dynamic day / night vehicle palettes
 const BUS_MOVING_NIGHT = '#FFB03A';
 const BUS_PARKED_NIGHT = '#4F402A';
-const BUS_MOVING_DAY = '#E64A19';
-const BUS_PARKED_DAY = '#9E9384';
+const BUS_MOVING_DAY = '#D9380E';
+const BUS_PARKED_DAY = '#B5ABA0';
 
 const METRO_RED_NIGHT = '#FF2B35';
 const METRO_BLUE_NIGHT = '#0098FF';
 const METRO_GREEN_NIGHT = '#25D366';
 
-const METRO_RED_DAY = '#D91E24';
-const METRO_BLUE_DAY = '#006EC4';
-const METRO_GREEN_DAY = '#148A3E';
+const METRO_RED_DAY = '#C91820';
+const METRO_BLUE_DAY = '#005EB0';
+const METRO_GREEN_DAY = '#0F7F38';
 
 const MMTS_NIGHT = '#ECF8FF';
 const MMTS_GLOW_NIGHT = '#E8F6FF';
-const MMTS_DAY = '#0B6E7D';
+const MMTS_DAY = '#005E6B';
 
 const OVERVIEW_HANDOFF_ZOOM = 13.0;
 const PIERS_HANDOFF_ZOOM = 13.8;
@@ -716,7 +716,7 @@ export class ThreeOverlay implements CustomLayerInterface {
     this.nightGlowMat.opacity = nightGlowAlpha;
     this.nightGlowsMesh.visible = nightGlowAlpha > 0.005;
 
-    const dayHaloAlpha = 0.36 * (1 - n) * dimMul;
+    const dayHaloAlpha = 0.54 * (1 - n) * dimMul;
     this.dayHaloMat.opacity = dayHaloAlpha;
     this.dayHaloMesh.visible = this.visibility.bus && dayHaloAlpha > 0.01;
   }
@@ -1237,13 +1237,13 @@ export class ThreeOverlay implements CustomLayerInterface {
     let busIdx = 0;
     if (this.visibility.bus) {
       const busYScale = lerp(1.0, 2.8, clamp01((scales.busScale - 1) / 4.2));
-      const dayBoost = !isNight && scales.busScale > 1.3 ? 1.24 : 1.0;
-      const bScaleXZ = Math.min(scales.busScale * dayBoost, 6.8);
+      const dayBoost = !isNight && scales.busScale > 1.25 ? 1.48 : 1.0;
+      const bScaleXZ = Math.min(scales.busScale * dayBoost, 7.6);
       const busLenScaled = BUS_LENGTH_M * bScaleXZ;
       const busWidScaled = BUS_WIDTH_M * bScaleXZ;
       const busGlowSize = busLenScaled * 5.2;
-      const busHaloLen = busLenScaled * 2.4;
-      const busHaloWid = busWidScaled * 3.2;
+      const busHaloLen = busLenScaled * 2.6;
+      const busHaloWid = busWidScaled * 3.6;
       const movingCol = isNight ? this.cBusMovingNight : this.cBusMovingDay;
       const parkedCol = isNight ? this.cBusParkedNight : this.cBusParkedDay;
 

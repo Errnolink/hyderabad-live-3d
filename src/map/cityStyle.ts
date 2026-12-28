@@ -147,10 +147,26 @@ export function buildCityStyle(
         paint: {
           'line-color': palette.mmtsLineColor,
           'line-opacity': palette.mmtsLineOpacity,
-          'line-width': wide(0.9, 4.8),
+          'line-width': isNight ? wide(0.9, 4.8) : wide(1.9, 5.4),
         },
       },
-      // Soft atmospheric bloom under each Metro line (capped blur for sharp color + 60 FPS GPU fill)
+      // Crisp white halo casing under Metro lines in daylight only (keeps night untouched)
+      {
+        id: 'metro-casing-day',
+        type: 'line',
+        source: 'lines',
+        maxzoom: 15.2,
+        filter: ['==', ['get', 'mode'], 'metro'],
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#FFFFFF',
+          'line-opacity': isNight ? 0 : [
+            'interpolate', ['linear'], ['zoom'], 13.4, 0.88, 14.8, 0,
+          ],
+          'line-width': wide(4.4, 15),
+        },
+      },
+      // Soft atmospheric bloom under each Metro line (night only)
       {
         id: 'metro-glow',
         type: 'line',
@@ -159,12 +175,12 @@ export function buildCityStyle(
         layout: { 'line-join': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-opacity': isNight ? 0.28 : 0.06,
+          'line-opacity': isNight ? 0.28 : 0,
           'line-width': wide(11, 38),
           'line-blur': wide(7, 22),
         },
       },
-      // Crisp glowing Metro line ribbon at overview, handing off smoothly to 3D viaducts at zoom 13.5..15
+      // Crisp Metro line ribbon at overview, handing off smoothly to 3D viaducts at zoom 13.5..15
       {
         id: 'metro-line',
         type: 'line',
@@ -179,11 +195,11 @@ export function buildCityStyle(
             ['linear'],
             ['zoom'],
             13.2,
-            isNight ? 0.85 : 0.72,
+            isNight ? 0.85 : 0.96,
             14.8,
             0,
           ],
-          'line-width': wide(1.5, 11),
+          'line-width': isNight ? wide(1.5, 11) : wide(2.6, 12),
         },
       },
       // Sculpted 3D buildings loaded only when zoomed in >= 13.0 for locked 60 FPS overview
@@ -403,13 +419,16 @@ export function updateStylePalette(
   safePaint('artery', 'line-color', palette.roadMajor);
   safePaint('mmts-line', 'line-color', palette.mmtsLineColor);
   safePaint('mmts-line', 'line-opacity', palette.mmtsLineOpacity);
-  safePaint('metro-glow', 'line-opacity', isNight ? 0.28 : 0.06);
+  safePaint('mmts-line', 'line-width', isNight ? wide(0.9, 4.8) : wide(1.9, 5.4));
+  safePaint('metro-casing-day', 'line-opacity', isNight ? 0 : ['interpolate', ['linear'], ['zoom'], 13.4, 0.88, 14.8, 0]);
+  safePaint('metro-glow', 'line-opacity', isNight ? 0.28 : 0);
+  safePaint('metro-line', 'line-width', isNight ? wide(1.5, 11) : wide(2.6, 12));
   safePaint('metro-line', 'line-opacity', [
     'interpolate',
     ['linear'],
     ['zoom'],
     13.2,
-    isNight ? 0.85 : 0.72,
+    isNight ? 0.85 : 0.96,
     14.8,
     0,
   ]);
@@ -545,11 +564,14 @@ export function setActiveRouteGeoJson(
     transitSrc?.setData(EMPTY_FC);
     stopsSrc?.setData(EMPTY_FC);
     try {
-      if (map.getLayer('metro-glow')) map.setPaintProperty('metro-glow', 'line-opacity', isNight ? 0.28 : 0.06);
-      if (map.getLayer('mmts-line')) map.setPaintProperty('mmts-line', 'line-opacity', isNight ? 0.42 : 0.68);
+      if (map.getLayer('metro-glow')) map.setPaintProperty('metro-glow', 'line-opacity', isNight ? 0.28 : 0);
+      if (map.getLayer('metro-casing-day')) {
+        map.setPaintProperty('metro-casing-day', 'line-opacity', isNight ? 0 : ['interpolate', ['linear'], ['zoom'], 13.4, 0.88, 14.8, 0]);
+      }
+      if (map.getLayer('mmts-line')) map.setPaintProperty('mmts-line', 'line-opacity', isNight ? 0.42 : 0.86);
       if (map.getLayer('metro-line')) {
         map.setPaintProperty('metro-line', 'line-opacity', [
-          'interpolate', ['linear'], ['zoom'], 13.2, isNight ? 0.85 : 0.72, 14.8, 0,
+          'interpolate', ['linear'], ['zoom'], 13.2, isNight ? 0.85 : 0.96, 14.8, 0,
         ]);
       }
     } catch {
@@ -642,6 +664,7 @@ export function applyStyleLayerVisibility(
       // ignore
     }
   };
+  safeVis('metro-casing-day', showMetro);
   safeVis('metro-glow', showMetro);
   safeVis('metro-line', showMetro);
   safeVis('mmts-line', showMmts);
