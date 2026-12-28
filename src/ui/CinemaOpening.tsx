@@ -524,6 +524,18 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
         ? 'Loading…'
         : formatAgeShort(busFeedAgeSec);
 
+  const busMetaShortText = busFeedRecorded
+    ? 'Recorded'
+    : busFeedDown
+      ? 'Feed down'
+      : busFeedLoading
+        ? 'Loading…'
+        : busFeedAgeSec !== null && busFeedAgeSec < 60
+          ? `Live · ${Math.max(1, Math.round(busFeedAgeSec))}s`
+          : busFeedAgeSec !== null
+            ? `Live · ${Math.floor(busFeedAgeSec / 60)}m`
+            : 'Live';
+
   const busCountDisplay = counts.busMoving > 0 ? counts.busMoving : counts.bus;
 
   return (
@@ -536,9 +548,11 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
         </div>
       )}
 
-      {busFeedDown && !busFeedRecorded && (
+      {(busFeedDown || busFeedRecorded) && (
         <div className="cinema-alert local-ink" role="status" aria-live="polite">
-          Live bus feed is down — Metro and MMTS timetables keep running.
+          {busFeedRecorded
+            ? `Live feed down · Recorded ${busFeedRecordedAt || 'backup'} (not live)`
+            : 'Live bus feed is down — Metro and MMTS timetables keep running.'}
         </div>
       )}
 
@@ -878,7 +892,8 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
             </div>
             <span className="network-meta">
               <i className="bus-key" aria-hidden="true" />
-              {busMetaText}
+              <span className="meta-desktop">{busMetaText}</span>
+              <span className="meta-phone">{busMetaShortText}</span>
             </span>
           </button>
         </li>

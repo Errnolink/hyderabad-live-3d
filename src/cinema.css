@@ -545,6 +545,10 @@
   background: var(--bus);
 }
 
+.meta-phone {
+  display: none;
+}
+
 .metro-key {
   background: linear-gradient(to right, #ff4851 33%, #159eff 33% 67%, #21cf78 67%);
 }
@@ -761,8 +765,19 @@
   .cinema-boot,
   .cinema-alert {
     top: auto;
-    bottom: calc(230px + var(--foot));
-    font-size: 13px;
+    bottom: calc(130px + var(--foot));
+    left: var(--edge);
+    right: var(--edge);
+    font-size: 12.5px;
+    text-align: center;
+  }
+
+  .meta-desktop {
+    display: none;
+  }
+
+  .meta-phone {
+    display: inline;
   }
 
   .maplibregl-ctrl-top-right {

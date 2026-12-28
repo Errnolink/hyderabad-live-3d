@@ -304,13 +304,20 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
       const pts = steps.map((s) => map.project([s.lng, s.lat]));
       let crowded = false;
 
-      // Check close-stop proximity
+      // Reserve marker circles so no label ever sits on top of a stop/destination dot
       for (let i = 0; i < pts.length; i++) {
         const el = stopElsRef.current[i];
         if (el) {
           el.style.setProperty('--x', `${pts[i].x.toFixed(1)}px`);
           el.style.setProperty('--y', `${pts[i].y.toFixed(1)}px`);
         }
+        const padR = steps[i].role === 'finish' ? 22 : 16;
+        forbidden.push({
+          left: pts[i].x - padR,
+          top: pts[i].y - padR,
+          right: pts[i].x + padR,
+          bottom: pts[i].y + padR,
+        });
         for (let j = i + 1; j < pts.length; j++) {
           const dist = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
           if (dist < (isPhone ? 24 : 30)) {
@@ -439,6 +446,7 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
         Hyderabad
       </button>
 
+      <div className="trip-top-stack">
       <header ref={titleRef} className="journey-title local-ink">
         <h1>
           <span>{from.label}</span>
@@ -546,6 +554,7 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
           })}
         </div>
       )}
+      </div>
 
       {activeRoute && (
         <ol className="trip-steps" aria-live="polite" aria-label="Journey steps in travel order">

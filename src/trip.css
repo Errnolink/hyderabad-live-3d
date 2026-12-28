@@ -39,6 +39,10 @@
   stroke-width: 2.3;
 }
 
+.trip-top-stack {
+  display: contents;
+}
+
 .journey-title {
   position: absolute;
   top: calc(var(--top) + 56px);
@@ -370,7 +374,14 @@
   font-size: 1.05em;
 }
 
-/* Crowded-trip fallback: keep dots on map, render exact ordered steps along map edge */
+/* Crowded-trip fallback: render exact ordered steps along map edge on soft fade */
+.cinema-trip[data-crowded='true'] .trip-scrim {
+  background:
+    radial-gradient(ellipse 46% 36% at 18% 12%, rgb(var(--paper) / 0.88), transparent 82%),
+    radial-gradient(ellipse 52% 36% at 18% 92%, rgb(var(--paper) / 0.90), transparent 84%),
+    radial-gradient(ellipse 42% 62% at 92% 76%, rgb(var(--paper) / 0.94) 38%, transparent 94%);
+}
+
 .cinema-trip[data-crowded='true'] .stop::before {
   display: none;
 }
@@ -378,25 +389,20 @@
 .cinema-trip[data-crowded='true'] .trip-steps {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 14px;
-  left: auto;
-  right: var(--edge);
-  top: calc(var(--top) + 64px);
-  bottom: calc(64px + var(--foot));
-  width: min(320px, 34vw);
+  justify-content: flex-start;
+  gap: 12px;
   inset: auto var(--edge) calc(64px + var(--foot)) auto;
+  width: min(350px, 34vw);
+  max-height: calc(100dvh - var(--top) - 180px - var(--foot));
+  padding: 12px 6px 12px 0;
   pointer-events: auto;
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
 }
 
-.cinema-trip[data-crowded='true'] .trip-steps::before {
-  content: '';
-  position: absolute;
-  inset: -40px -48px;
-  background: radial-gradient(ellipse at right, rgb(var(--paper) / 0.94) 55%, transparent 94%);
-  z-index: -1;
-  pointer-events: none;
+.cinema-trip[data-crowded='true'] .trip-steps::-webkit-scrollbar {
+  display: none;
 }
 
 .cinema-trip[data-crowded='true'] .stop {
@@ -416,10 +422,13 @@
   top: auto;
   transform: none !important;
   max-width: 100%;
-  --feather: 14px;
-  --density: 0.92;
-  padding-left: 12px;
+  padding: 0 0 0 12px;
   border-left: 2px solid var(--rule);
+  overflow-wrap: break-word;
+}
+
+.cinema-trip[data-crowded='true'] .label::before {
+  display: none;
 }
 
 .cinema-trip[data-crowded='true'] .stop.finish .label {
@@ -450,18 +459,33 @@
     height: 18px;
   }
 
-  .journey-title {
+  .trip-top-stack {
+    position: absolute;
     top: calc(var(--top) + 46px);
     left: var(--edge);
     right: var(--edge);
+    z-index: 23;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  .journey-title {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
     max-width: none;
     gap: 4px 12px;
     --feather: 22px;
+    pointer-events: auto;
   }
 
   .journey-title h1 {
-    font-size: min(7.2vw, 34px);
-    gap: 0.24em;
+    font-size: min(6.6vw, 30px);
+    line-height: 1.08;
+    gap: 0.22em;
   }
 
   .journey-meta {
@@ -469,6 +493,7 @@
     top: calc(var(--top) + 11px);
     right: var(--edge);
     font-size: 13px;
+    pointer-events: none;
   }
 
   .journey-actions {
@@ -481,38 +506,48 @@
   }
 
   .choices {
-    top: calc(var(--top) + 132px);
+    position: relative;
+    top: auto;
     bottom: auto;
-    left: var(--edge);
-    right: var(--edge);
+    left: auto;
+    right: auto;
     width: auto;
-    gap: 3vw;
+    gap: 2.5vw;
     --feather: 24px;
+    pointer-events: auto;
   }
 
   .choices button {
     gap: 1px;
     padding-bottom: 10px;
+    white-space: normal;
   }
 
   .choices strong {
-    font-size: min(7.2vw, 32px);
+    font-size: min(6.4vw, 28px);
+    white-space: nowrap;
   }
 
   .choices b {
-    font-size: clamp(12.5px, 3.4vw, 15px);
+    font-size: clamp(12px, 3.2vw, 14px);
+    line-height: 1.15;
     margin: 2px 0;
   }
 
   .choices span {
-    font-size: clamp(11px, 3.0vw, 13.5px);
+    font-size: clamp(11px, 2.9vw, 13px);
+    line-height: 1.2;
   }
 
   .trip-notice {
-    top: calc(var(--top) + 150px);
+    position: relative;
+    top: auto;
     bottom: auto;
-    right: var(--edge);
-    font-size: 16px;
+    left: auto;
+    right: auto;
+    max-width: none;
+    font-size: 15.5px;
+    pointer-events: auto;
   }
 
   .label {
@@ -540,10 +575,23 @@
     text-align: center;
   }
 
+  .cinema-trip[data-crowded='true'] .trip-scrim {
+    background: linear-gradient(
+      to bottom,
+      rgb(var(--paper) / 0.94),
+      rgb(var(--paper) / 0.85) 28%,
+      transparent 44%,
+      transparent 52%,
+      rgb(var(--paper) / 0.92) 70%,
+      rgb(var(--paper) / 0.96)
+    );
+  }
+
   .cinema-trip[data-crowded='true'] .trip-steps {
     inset: auto var(--edge) calc(40px + var(--foot)) var(--edge);
     width: auto;
     max-height: 36dvh;
+    padding: 8px 4px 8px 0;
     flex-direction: column;
     justify-content: flex-start;
     gap: 8px;

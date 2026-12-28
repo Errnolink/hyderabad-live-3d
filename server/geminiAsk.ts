@@ -33,14 +33,15 @@ function parseHHMMToSec(hhmm: string): number | null {
   return h * 3600 + min * 60;
 }
 
-function toHHMM(hour: number, minute: number, meridiem?: string): string {
+function toHHMM(hour: number, minute: number, meridiem?: string, rawHour?: string): string {
   let h = hour;
   const mer = meridiem ? meridiem.toLowerCase() : '';
   if (mer === 'pm' && h < 12) h += 12;
   else if (mer === 'am' && h === 12) h = 0;
   else if (!mer) {
-    // Practical Hyderabad transit heuristic: "before 6" -> 18:00, "at 8" -> 08:00
-    if (h >= 1 && h <= 6) h += 12;
+    // Keep explicit 24-hour leading-zero times like "01:30" in AM; treat bare "before 6" as PM.
+    const isExplicit24h = Boolean(rawHour && rawHour.length === 2 && rawHour.startsWith('0'));
+    if (!isExplicit24h && h >= 1 && h <= 6) h += 12;
   }
   h = Math.max(0, Math.min(23, h));
   const min = Math.max(0, Math.min(59, minute));
@@ -136,19 +137,19 @@ export function fallbackParseIntent(query: string): AskParsedIntent {
   const am = working.match(arriveRe);
   if (am) {
     timeMode = 'arriveBy';
-    timeHHMM = toHHMM(Number.parseInt(am[1], 10), am[2] ? Number.parseInt(am[2], 10) : 0, am[3]);
+    timeHHMM = toHHMM(Number.parseInt(am[1], 10), am[2] ? Number.parseInt(am[2], 10) : 0, am[3], am[1]);
     working = working.replace(am[0], ' ');
   } else {
     const dm = working.match(departRe);
     if (dm) {
       timeMode = 'departAt';
-      timeHHMM = toHHMM(Number.parseInt(dm[1], 10), dm[2] ? Number.parseInt(dm[2], 10) : 0, dm[3]);
+      timeHHMM = toHHMM(Number.parseInt(dm[1], 10), dm[2] ? Number.parseInt(dm[2], 10) : 0, dm[3], dm[1]);
       working = working.replace(dm[0], ' ');
     } else {
       const tm = working.match(teluguTimeRe);
       if (tm) {
         timeMode = /వరకు|లోపు/u.test(tm[0]) ? 'arriveBy' : 'departAt';
-        timeHHMM = toHHMM(Number.parseInt(tm[1], 10), tm[2] ? Number.parseInt(tm[2], 10) : 0);
+        timeHHMM = toHHMM(Number.parseInt(tm[1], 10), tm[2] ? Number.parseInt(tm[2], 10) : 0, undefined, tm[1]);
         working = working.replace(tm[0], ' ');
       }
     }

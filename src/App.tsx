@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BusFeedResponse,
   BusMetaDataset,
@@ -26,10 +26,6 @@ import { CinemaOpening, LightMode } from './ui/CinemaOpening';
 import { CinemaTrip } from './ui/CinemaTrip';
 import { CinemaFollow } from './ui/CinemaFollow';
 import type { RouteEndpoint, RouteOption, RouteResponse } from './sim/routingTypes';
-
-const TripPlanner = React.lazy(() =>
-  import('./ui/TripPlanner').then((m) => ({ default: m.TripPlanner }))
-);
 
 const BUS_POLL_INTERVAL_MS = 15_000;
 const UI_SYNC_INTERVAL_MS = 500;
@@ -148,7 +144,6 @@ export default function App() {
   const [busFeedDown, setBusFeedDown] = useState(false);
   const [busFeedRecorded, setBusFeedRecorded] = useState(false);
   const [busFeedRecordedAt, setBusFeedRecordedAt] = useState<string | undefined>();
-  const [busFeedError, setBusFeedError] = useState<string | undefined>();
   const [busFeedAgeSec, setBusFeedAgeSec] = useState<number | null>(null);
   const [busFeedLoading, setBusFeedLoading] = useState(true);
 
@@ -160,7 +155,6 @@ export default function App() {
     departures: StationDeparture[];
   } | null>(null);
 
-  const [plannerOpen, setPlannerOpen] = useState(false);
   const [activeRoute, setActiveRoute] = useState<RouteOption | null>(null);
   const [activeTripResp, setActiveTripResp] = useState<RouteResponse | null>(null);
   const [activeTripEndpoints, setActiveTripEndpoints] = useState<{ from: RouteEndpoint; to: RouteEndpoint } | null>(null);
@@ -458,7 +452,6 @@ export default function App() {
           setBusFeedDown(true);
           setBusFeedRecorded(Boolean(data.recorded));
           setBusFeedRecordedAt(data.recordedAt);
-          setBusFeedError(data.error || 'Upstream unreachable');
           if (busSimRef.current && Array.isArray(data.vehicles) && data.vehicles.length > 0) {
             busSimRef.current.applyFeed(data, Date.now());
           }
@@ -466,17 +459,15 @@ export default function App() {
           setBusFeedDown(false);
           setBusFeedRecorded(false);
           setBusFeedRecordedAt(undefined);
-          setBusFeedError(undefined);
           if (busSimRef.current) {
             busSimRef.current.applyFeed(data, Date.now());
             setBusFeedAgeSec(busSimRef.current.getMedianAgeSec());
           }
         }
-      } catch (err) {
+      } catch {
         if (cancelled) return;
         setBusFeedLoading(false);
         setBusFeedDown(true);
-        setBusFeedError(err instanceof Error ? err.message : 'Network error');
       }
     };
 
@@ -812,7 +803,6 @@ export default function App() {
       setSavedQuery(query);
       setActiveTripEndpoints({ from, to });
       setActiveTripResp(resp);
-      setPlannerOpen(false);
       if (resp.options && resp.options.length > 0) {
         handleSelectRoute(resp.options[0]);
       } else {
@@ -825,7 +815,6 @@ export default function App() {
   const handleCloseTrip = useCallback((clearQuery = false) => {
     setActiveTripResp(null);
     setActiveTripEndpoints(null);
-    setPlannerOpen(false);
     handleSelectRoute(null);
     if (clearQuery) setSavedQuery('');
     const cam = savedCameraRef.current;
@@ -876,7 +865,7 @@ export default function App() {
   );
 
   const hasSelection = Boolean(selectedVehicle || selectedStation);
-  const showOpening = !hasSelection && !activeTripResp && !plannerOpen;
+  const showOpening = !hasSelection && !activeTripResp;
 
   return (
     <main className="app-shell">
@@ -940,44 +929,8 @@ export default function App() {
         />
       )}
 
-      {plannerOpen && (
-        <Suspense fallback={null}>
-          <TripPlanner
-            open={plannerOpen}
-            onToggleOpen={(next) => {
-              setPlannerOpen(next);
-              if (!next) {
-                setActiveTripResp(null);
-                handleSelectRoute(null);
-                const cam = savedCameraRef.current;
-                savedCameraRef.current = null;
-                if (cam && mapViewRef.current) {
-                  mapViewRef.current.map.easeTo({ ...cam, duration: 650 });
-                }
-              }
-            }}
-            realIstSeconds={realSolar.istSeconds}
-            realDayOfWeek={realSolar.istDayOfWeek}
-            pickMapMode={pickMapMode}
-            onSetPickMapMode={setPickMapMode}
-            pickedEndpoint={pickedEndpoint}
-            activeRoute={activeRoute}
-            onSelectRoute={handleSelectRoute}
-            liveBusLegIds={liveBusLegIds}
-            onSearchVehicles={handleSearchVehicles}
-            onSelectVehicleMatch={handleSelectVehicleMatch}
-            onRouteResultsChange={() => {}}
-          />
-        </Suspense>
-      )}
-
       {showPerf && perfFps !== null && (
-        <div
-          className="boot-status"
-          style={bootMessage ? { top: 'max(46px, env(safe-area-inset-top))' } : undefined}
-        >
-          {perfFps} FPS
-        </div>
+        <div className="cinema-perf">{perfFps} FPS</div>
       )}
 
       {(selection?.type === 'vehicle' && selectedVehicle) || (selection?.type === 'station' && selectedStation) ? (
