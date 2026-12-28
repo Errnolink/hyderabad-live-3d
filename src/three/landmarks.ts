@@ -107,10 +107,10 @@ export function createHyderabadLandmarks(): LandmarkRig {
     root.add(pad);
   };
 
-  // --- 1. Charminar (17.36156 N, 78.47466 E) ---
+  // --- 1. Charminar (OSM way 238186115: 17.36160 N, 78.47464 E) ---
   {
-    const cx = lngToLocalX(78.47466);
-    const cz = latToLocalZ(17.36156);
+    const cx = lngToLocalX(78.47464);
+    const cz = latToLocalZ(17.36160);
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
     // 4-arch plinth walls (slightly scaled up ~1.35x so silhouette reads crisply from overview)
@@ -162,13 +162,13 @@ export function createHyderabadLandmarks(): LandmarkRig {
     makeGlowPad(bx, 0.8, bz, 145);
   }
 
-  // --- 3. Telangana State Secretariat (17.41065 N, 78.46940 E) ---
+  // --- 3. Dr. B. R. Ambedkar Telangana State Secretariat (17.41060 N, 78.46890 E) ---
   {
-    const sx = lngToLocalX(78.4694);
-    const sz = latToLocalZ(17.41065);
+    const sx = lngToLocalX(78.46890);
+    const sz = latToLocalZ(17.41060);
     const g = new THREE.Group();
     g.position.set(sx, 0, sz);
-    g.rotation.y = 0.25; // aligned facing Hussain Sagar
+    g.rotation.y = 0.08; // aligned parallel to Hussain Sagar west bank / Tank Bund
     // Wide symmetrical palatial base
     addBox(g, stoneMat, 120, 22, 48, 0, 0, 0);
     addBox(g, accentMat, 124, 2.6, 52, 0, 22, 0);

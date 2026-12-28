@@ -33,6 +33,28 @@ const inClasses = (classes: string[]): ExpressionSpecification => [
   false,
 ];
 
+const rectPoly = (minLng: number, minLat: number, maxLng: number, maxLat: number) => ({
+  type: 'Polygon' as const,
+  coordinates: [[
+    [minLng, minLat],
+    [maxLng, minLat],
+    [maxLng, maxLat],
+    [minLng, maxLat],
+    [minLng, minLat],
+  ]],
+});
+
+// Exclude generic extruded OSM blocks overlapping our custom Charminar, Secretariat, and Buddha statue models
+const LANDMARK_EXCLUSION_FILTER = [
+  '!',
+  [
+    'any',
+    ['within', rectPoly(78.4670, 17.4092, 78.4706, 17.4121)], // Telangana State Secretariat
+    ['within', rectPoly(78.47435, 17.36132, 78.47486, 17.36186)], // Charminar
+    ['within', rectPoly(78.4744, 17.4150, 78.4756, 17.4161)], // Buddha Statue, Hussain Sagar
+  ],
+];
+
 const EMPTY_FC = { type: 'FeatureCollection' as const, features: [] };
 
 /**
@@ -209,6 +231,7 @@ export function buildCityStyle(
         source: 'osm',
         'source-layer': 'building',
         minzoom: 13.0,
+        filter: LANDMARK_EXCLUSION_FILTER as ExpressionSpecification,
         paint: {
           'fill-extrusion-color': [
             'interpolate',
