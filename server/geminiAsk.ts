@@ -8,10 +8,27 @@ import type { PlacesService } from './places';
 import type { TransitRouter } from './router';
 
 const MAX_QUERY_LEN = 280;
-const RATE_LIMIT_PER_MIN = 12;
-const RATE_LIMIT_PER_HR = 100;
+const RATE_LIMIT_PER_MIN = 40;
+const RATE_LIMIT_PER_HR = 1000;
+const GLOBAL_RATE_LIMIT_PER_HR = 3000;
 const GEMINI_TIMEOUT_MS = 8000;
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_FIRST_TRY_CAP_MS = 5500;
+const GEMINI_ATTEMPTS = [
+  { model: 'gemini-4-hydrogen', thinkingLevel: 'low' as const },
+  { model: 'gemini-4-helium', thinkingLevel: 'minimal' as const },
+] as const;
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export interface GeminiStatus {
+  hasKey: boolean;
+  models: string[];
+  lastCallOk: boolean | null;
+  lastModel: string | null;
+  lastCallAt: number | null;
+  lastErrorStatus: number | null;
+  lastErrorMessage: string | null;
+}
 
 interface RateBucket {
   hits: number[];
@@ -22,6 +39,25 @@ function getCurrentIst(): { sec: number; dayOfWeek: number } {
   const d = new Date(istMs);
   const sec = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
   return { sec, dayOfWeek: d.getUTCDay() };
+}
+
+function formatIstTimeContext(istSec: number, dayOfWeek: number): string {
+  const wrapped = ((Math.round(istSec) % 86400) + 86400) % 86400;
+  const hh = String(Math.floor(wrapped / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((wrapped % 3600) / 60)).padStart(2, '0');
+  const dayName = DAY_NAMES[((dayOfWeek % 7) + 7) % 7] ?? 'Monday';
+  return `${hh}:${mm} IST (${dayName})`;
+}
+
+function sanitizeErrorMessage(raw: string, apiKey?: string): string {
+  let msg = raw.replace(/\s+/g, ' ').trim();
+  if (apiKey && apiKey.length >= 6) {
+    msg = msg.split(apiKey).join('[redacted]');
+  }
+  if (msg.length > 240) {
+    msg = `${msg.slice(0, 237)}...`;
+  }
+  return msg || 'Unknown error';
 }
 
 function parseHHMMToSec(hhmm: string): number | null {
@@ -239,16 +275,61 @@ export class GeminiAskService {
   private readonly places: PlacesService;
   private readonly router: TransitRouter;
   private readonly rateMap = new Map<string, RateBucket>();
+  private globalHits: number[] = [];
+  private lastCallOk: boolean | null = null;
+  private lastModel: string | null = null;
+  private lastCallAt: number | null = null;
+  private lastErrorStatus: number | null = null;
+  private lastErrorMessage: string | null = null;
 
   constructor(places: PlacesService, router: TransitRouter) {
     this.places = places;
     this.router = router;
   }
 
+  public getStatus(): GeminiStatus {
+    return {
+      hasKey: Boolean(process.env.GEMINI_API_KEY),
+      models: GEMINI_ATTEMPTS.map((a) => a.model),
+      lastCallOk: this.lastCallOk,
+      lastModel: this.lastModel,
+      lastCallAt: this.lastCallAt,
+      lastErrorStatus: this.lastErrorStatus,
+      lastErrorMessage: this.lastErrorMessage,
+    };
+  }
+
+  private recordGeminiFailure(model: string, status: number | null, message: string): void {
+    this.lastCallOk = false;
+    this.lastModel = model;
+    this.lastCallAt = Date.now();
+    this.lastErrorStatus = status;
+    this.lastErrorMessage = message;
+    if (status !== null) {
+      console.error(`[gemini] ${model} failed: HTTP ${status} — ${message}`);
+    } else {
+      console.error(`[gemini] ${model} failed: ${message}`);
+    }
+  }
+
+  private recordGeminiSuccess(model: string): void {
+    this.lastCallOk = true;
+    this.lastModel = model;
+    this.lastCallAt = Date.now();
+    this.lastErrorStatus = null;
+    this.lastErrorMessage = null;
+  }
+
   private checkRateLimit(ip: string): { allowed: boolean; error?: string } {
     const now = Date.now();
     const oneMinAgo = now - 60_000;
     const oneHrAgo = now - 3_600_000;
+
+    // Whole-server hourly cap
+    this.globalHits = this.globalHits.filter((ts) => ts >= oneHrAgo);
+    if (this.globalHits.length >= GLOBAL_RATE_LIMIT_PER_HR) {
+      return { allowed: false, error: 'Hourly server limit reached. Please try again later.' };
+    }
 
     let bucket = this.rateMap.get(ip);
     if (!bucket) {
@@ -268,6 +349,7 @@ export class GeminiAskService {
     }
 
     bucket.hits.push(now);
+    this.globalHits.push(now);
 
     // Opportunistically prune idle IPs if map grows large
     if (this.rateMap.size > 500) {
@@ -281,79 +363,159 @@ export class GeminiAskService {
     return { allowed: true };
   }
 
-  private async callGeminiExtract(query: string): Promise<AskParsedIntent | null> {
+  private async callGeminiExtract(
+    query: string,
+    istSec: number,
+    dayOfWeek: number,
+  ): Promise<AskParsedIntent | null> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return null;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+    const istContext = formatIstTimeContext(istSec, dayOfWeek);
     const systemPrompt =
-      'Extract a Hyderabad public transit query into strict JSON. ' +
-      'Input may be English, Telugu, or mixed. ' +
-      'Output ONLY a JSON object with keys: ' +
-      '{"type":"route"|"vehicle"|"unknown","fromQuery"?:string,"toQuery"?:string,"timeMode"?:"departAt"|"arriveBy","timeHHMM"?:string,"preference"?:"balanced"|"fastest"|"fewest_changes"|"least_walking","vehicleQuery"?:string}. ' +
-      'timeHHMM must be 24-hour HH:MM if a time is mentioned. Do not invent stops, routes, times, or fares.';
+      `Extract a Hyderabad public transit query into strict JSON. ` +
+      `Current Hyderabad time: ${istContext}. ` +
+      `Input may be English, Telugu script, or Telugu written in English letters (Tenglish). ` +
+      `Output ONLY a JSON object with keys: ` +
+      `{"type":"route"|"vehicle"|"unknown","fromQuery"?:string,"toQuery"?:string,"timeMode"?:"departAt"|"arriveBy","timeHHMM"?:string,"preference"?:"balanced"|"fastest"|"fewest_changes"|"least_walking","vehicleQuery"?:string}. ` +
+      `Resolve relative or spoken times like "in an hour", "half past seven", "6 lopu", or "before 6" against the current Hyderabad time into 24-hour HH:MM. ` +
+      `Do not invent stops, routes, times, or fares.`;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+    const deadline = Date.now() + GEMINI_TIMEOUT_MS;
+    const validPrefs: RoutePreference[] = ['balanced', 'fastest', 'fewest_changes', 'least_walking'];
 
-    try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: `${systemPrompt}\n\nQuery: ${query}` }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: 'application/json',
-            maxOutputTokens: 200,
-          },
-        }),
-        signal: controller.signal,
-      });
-
-      if (!resp.ok) return null;
-      const data = (await resp.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) return null;
-
-      const parsed = JSON.parse(text) as Partial<AskParsedIntent>;
-      if (parsed.type !== 'route' && parsed.type !== 'vehicle' && parsed.type !== 'unknown') {
-        return null;
+    for (let i = 0; i < GEMINI_ATTEMPTS.length; i++) {
+      const attempt = GEMINI_ATTEMPTS[i];
+      const remaining = deadline - Date.now();
+      if (remaining <= 250) {
+        this.recordGeminiFailure(attempt.model, null, 'Shared 8s timeout exceeded');
+        break;
       }
 
-      const validPrefs: RoutePreference[] = ['balanced', 'fastest', 'fewest_changes', 'least_walking'];
-      const preference = parsed.preference && validPrefs.includes(parsed.preference) ? parsed.preference : undefined;
-      const timeMode =
-        parsed.timeMode === 'arriveBy' || parsed.timeMode === 'departAt' ? parsed.timeMode : undefined;
-      const timeHHMM =
-        typeof parsed.timeHHMM === 'string' && parseHHMMToSec(parsed.timeHHMM) !== null
-          ? parsed.timeHHMM.trim()
-          : undefined;
+      const timeoutMs = i === 0 ? Math.min(GEMINI_FIRST_TRY_CAP_MS, remaining) : remaining;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${attempt.model}:generateContent`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-      return {
-        type: parsed.type,
-        fromQuery: typeof parsed.fromQuery === 'string' ? parsed.fromQuery.trim() || undefined : undefined,
-        toQuery: typeof parsed.toQuery === 'string' ? parsed.toQuery.trim() || undefined : undefined,
-        timeMode,
-        timeHHMM,
-        preference,
-        vehicleQuery: typeof parsed.vehicleQuery === 'string' ? parsed.vehicleQuery.trim() || undefined : undefined,
-      };
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: `${systemPrompt}\n\nQuery: ${query}` }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              responseMimeType: 'application/json',
+              maxOutputTokens: 1024,
+              thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
+            },
+          }),
+          signal: controller.signal,
+        });
+
+        if (!resp.ok) {
+          let errMsg = resp.statusText || 'Request failed';
+          try {
+            const rawBody = await resp.text();
+            if (rawBody) {
+              try {
+                const parsedErr = JSON.parse(rawBody) as { error?: { message?: string } };
+                if (typeof parsedErr?.error?.message === 'string' && parsedErr.error.message.trim()) {
+                  errMsg = parsedErr.error.message;
+                } else {
+                  errMsg = rawBody;
+                }
+              } catch {
+                errMsg = rawBody;
+              }
+            }
+          } catch {
+            // keep statusText
+          }
+          this.recordGeminiFailure(attempt.model, resp.status, sanitizeErrorMessage(errMsg, apiKey));
+          continue;
+        }
+
+        const data = (await resp.json()) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{ text?: string; thought?: boolean }>;
+            };
+          }>;
+        };
+        const parts = data.candidates?.[0]?.content?.parts ?? [];
+        const nonThoughtTexts = parts
+          .filter((p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0)
+          .map((p) => p.text!.trim());
+        const allTexts = parts
+          .filter((p) => typeof p.text === 'string' && p.text.trim().length > 0)
+          .map((p) => p.text!.trim());
+        const rawText =
+          nonThoughtTexts.length > 0
+            ? nonThoughtTexts[nonThoughtTexts.length - 1]
+            : allTexts.length > 0
+              ? allTexts[allTexts.length - 1]
+              : '';
+
+        if (!rawText) {
+          this.recordGeminiFailure(attempt.model, null, 'Empty response from model');
+          continue;
+        }
+
+        const cleanedText = rawText.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
+        let parsed: Partial<AskParsedIntent>;
+        try {
+          parsed = JSON.parse(cleanedText) as Partial<AskParsedIntent>;
+        } catch {
+          this.recordGeminiFailure(attempt.model, null, 'Invalid JSON response from model');
+          continue;
+        }
+
+        if (parsed.type !== 'route' && parsed.type !== 'vehicle' && parsed.type !== 'unknown') {
+          this.recordGeminiFailure(attempt.model, null, 'Unexpected intent type from model');
+          continue;
+        }
+
+        const preference =
+          parsed.preference && validPrefs.includes(parsed.preference) ? parsed.preference : undefined;
+        const timeMode =
+          parsed.timeMode === 'arriveBy' || parsed.timeMode === 'departAt' ? parsed.timeMode : undefined;
+        const timeHHMM =
+          typeof parsed.timeHHMM === 'string' && parseHHMMToSec(parsed.timeHHMM) !== null
+            ? parsed.timeHHMM.trim()
+            : undefined;
+
+        this.recordGeminiSuccess(attempt.model);
+        return {
+          type: parsed.type,
+          fromQuery: typeof parsed.fromQuery === 'string' ? parsed.fromQuery.trim() || undefined : undefined,
+          toQuery: typeof parsed.toQuery === 'string' ? parsed.toQuery.trim() || undefined : undefined,
+          timeMode,
+          timeHHMM,
+          preference,
+          vehicleQuery:
+            typeof parsed.vehicleQuery === 'string' ? parsed.vehicleQuery.trim() || undefined : undefined,
+        };
+      } catch (err) {
+        const isAbort = err instanceof Error && err.name === 'AbortError';
+        const reason = isAbort
+          ? `Timeout after ${timeoutMs}ms`
+          : sanitizeErrorMessage(err instanceof Error ? err.message : String(err), apiKey);
+        this.recordGeminiFailure(attempt.model, null, reason);
+      } finally {
+        clearTimeout(timer);
+      }
     }
+
+    return null;
   }
 
   async ask(params: {
@@ -404,8 +566,11 @@ export class GeminiAskService {
     }
 
     // 2. Parse natural-language trip via Gemini (if configured) or deterministic fallback
+    const nowIst = getCurrentIst();
+    const effectiveDay = params.dayOfWeek ?? nowIst.dayOfWeek;
+    const effectiveSec = params.istSec ?? nowIst.sec;
     let usedGemini = false;
-    let intent = await this.callGeminiExtract(query);
+    let intent = await this.callGeminiExtract(query, effectiveSec, effectiveDay);
     if (intent) {
       usedGemini = true;
     } else {
@@ -453,10 +618,9 @@ export class GeminiAskService {
     }
 
     // 4. Compute real routes via TransitRouter
-    const nowIst = getCurrentIst();
-    const dayOfWeek = params.dayOfWeek ?? nowIst.dayOfWeek;
+    const dayOfWeek = effectiveDay;
     const requestedFromHHMM = intent.timeHHMM ? parseHHMMToSec(intent.timeHHMM) : null;
-    const requestedSec = requestedFromHHMM ?? params.istSec ?? nowIst.sec;
+    const requestedSec = requestedFromHHMM ?? effectiveSec;
     const timeMode = intent.timeMode ?? 'departAt';
     const preference = intent.preference ?? 'balanced';
 

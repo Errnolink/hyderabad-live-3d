@@ -716,7 +716,7 @@ export class ThreeOverlay implements CustomLayerInterface {
     this.nightGlowMat.opacity = nightGlowAlpha;
     this.nightGlowsMesh.visible = nightGlowAlpha > 0.005;
 
-    const dayHaloAlpha = 0.54 * (1 - n) * dimMul;
+    const dayHaloAlpha = 0.78 * (1 - n) * dimMul;
     this.dayHaloMat.opacity = dayHaloAlpha;
     this.dayHaloMesh.visible = this.visibility.bus && dayHaloAlpha > 0.01;
   }

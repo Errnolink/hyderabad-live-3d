@@ -34,6 +34,7 @@ interface CinemaTripProps {
   isNight: boolean;
   from: RouteEndpoint;
   to: RouteEndpoint;
+  usedGemini?: boolean;
 }
 
 const OCTANTS = [
@@ -207,12 +208,49 @@ function buildSteps(
   return steps;
 }
 
-function formatDurationParts(sec: number): { num: string; unit: string } {
+function renderDuration(sec: number): React.ReactNode {
   const mins = Math.max(1, Math.round(sec / 60));
-  if (mins < 60) return { num: String(mins), unit: 'min' };
+  if (mins < 60) {
+    return (
+      <>
+        {mins} <small>min</small>
+      </>
+    );
+  }
   const h = Math.floor(mins / 60);
   const m = mins % 60;
-  return m === 0 ? { num: `${h}`, unit: 'hr' } : { num: `${h}h ${m}`, unit: 'm' };
+  if (m === 0) {
+    return (
+      <>
+        {h} <small>h</small>
+      </>
+    );
+  }
+  return (
+    <>
+      {h} <small>h</small> {m} <small>min</small>
+    </>
+  );
+}
+
+function describeTravelMode(opt: RouteOption): string {
+  const hasMetro = opt.legs.some((l) => l.mode === 'metro');
+  const hasMmts = opt.legs.some((l) => l.mode === 'mmts');
+  const hasBus = opt.legs.some((l) => l.mode === 'bus');
+  if (hasMetro && hasMmts && hasBus) return 'Metro + MMTS + bus';
+  if (hasMetro && hasMmts) return 'Metro + MMTS';
+  if (hasMetro && hasBus) return 'Metro + bus';
+  if (hasMmts && hasBus) return 'MMTS + bus';
+  if (hasMetro) return 'Metro only';
+  if (hasMmts) return 'MMTS only';
+  if (hasBus) return 'Bus only';
+  return 'Walk';
+}
+
+function formatWalkDist(meters: number): string {
+  const m = Math.round(meters);
+  if (m >= 1000) return `${(m / 1000).toFixed(1)} km walk`;
+  return `${m} m walk`;
 }
 
 function timeInputToSec(hhmm: string): number | null {
@@ -237,6 +275,7 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
   onChangeTime,
   from,
   to,
+  usedGemini = false,
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const backRef = useRef<HTMLButtonElement | null>(null);
@@ -374,16 +413,16 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
               const anchorY = py + Math.sin(rad) * len;
               const left =
                 oct.dx < -90
-                  ? anchorX - lw - 10
+                  ? anchorX - lw - 6
                   : oct.dx < 0
                     ? anchorX - lw * 0.5
-                    : anchorX + 10;
+                    : anchorX + 6;
               const top =
                 oct.dy < -80
-                  ? anchorY - lh - 6
+                  ? anchorY - lh - 4
                   : oct.dy < 0
                     ? anchorY - lh * 0.5
-                    : anchorY + 8;
+                    : anchorY + 4;
               const rect: Rect = { left, top, right: left + lw, bottom: top + lh };
 
               // Inside viewport margins?
@@ -416,8 +455,8 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
           const oct = OCTANTS[bestChoice.octIdx];
           stopEl.style.setProperty('--angle', `${oct.angle}deg`);
           stopEl.style.setProperty('--length', `${bestChoice.len}px`);
-          stopEl.style.setProperty('--dx', oct.dx < -90 ? 'calc(-100% - 10px)' : oct.dx < 0 ? '-50%' : '10px');
-          stopEl.style.setProperty('--dy', oct.dy < -80 ? 'calc(-100% - 6px)' : oct.dy < 0 ? '-50%' : '8px');
+          stopEl.style.setProperty('--dx', oct.dx < -90 ? 'calc(-100% - 6px)' : oct.dx < 0 ? '-50%' : '6px');
+          stopEl.style.setProperty('--dy', oct.dy < -80 ? 'calc(-100% - 4px)' : oct.dy < 0 ? '-50%' : '4px');
         }
       }
 
@@ -456,6 +495,7 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
           <span>{to.label}</span>
         </h1>
         <p className="journey-meta">{metaLabel}</p>
+        {usedGemini && <p className="journey-gemini">Understood by Gemini 4</p>}
         <div className="journey-actions">
           <button type="button" onClick={onEdit}>
             Edit
@@ -520,11 +560,16 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
           className="choices local-ink"
           role="group"
           aria-label="Trip options"
+          data-count={tripResp.options.length}
           style={{ gridTemplateColumns: `repeat(${tripResp.options.length}, minmax(0, 1fr))` }}
         >
           {tripResp.options.map((opt) => {
             const isSelected = activeRoute?.id === opt.id;
-            const dur = formatDurationParts(opt.totalDurationSec);
+            const modeLabel = describeTravelMode(opt);
+            const showModeLine = opt.tag.trim().toLowerCase() !== modeLabel.toLowerCase();
+            const showChangeLine =
+              modeLabel !== 'Walk' &&
+              !(opt.transfers === 0 && opt.tag.trim().toLowerCase() === 'direct');
             const changeLabel =
               opt.transfers === 0
                 ? 'Direct'
@@ -538,12 +583,11 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
                 aria-pressed={isSelected}
                 onClick={() => onSelectRoute(opt)}
               >
-                <strong>
-                  {dur.num} <small>{dur.unit}</small>
-                </strong>
+                <strong>{renderDuration(opt.totalDurationSec)}</strong>
                 <b>{opt.tag}</b>
-                <span>{changeLabel}</span>
-                <span>{Math.round(opt.walkMeters)} m walk</span>
+                {showModeLine && <span className="choice-mode">{modeLabel}</span>}
+                {showChangeLine && <span>{changeLabel}</span>}
+                <span>{formatWalkDist(opt.walkMeters)}</span>
                 {typeof opt.fareInr === 'number' && <span>Metro ₹{opt.fareInr}</span>}
                 {opt.fareInr === undefined && typeof opt.metroFareInr === 'number' && (
                   <span>Metro ₹{opt.metroFareInr}</span>

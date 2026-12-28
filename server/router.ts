@@ -2048,6 +2048,7 @@ export class TransitRouter {
       const hasMmts = c.usesMmts2019;
       const modeCandidates: string[] = [];
       if (hasMetro && !hasBus && !hasMmts) modeCandidates.push('Metro only');
+      if (hasMetro && hasMmts && hasBus) modeCandidates.push('Metro + MMTS + bus');
       if (hasMetro && hasMmts) modeCandidates.push('Metro + MMTS');
       if (hasMetro && hasBus) modeCandidates.push('Metro + bus');
       if (hasMmts && hasBus) modeCandidates.push('MMTS + bus');

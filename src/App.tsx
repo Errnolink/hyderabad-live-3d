@@ -158,6 +158,7 @@ export default function App() {
   const [activeRoute, setActiveRoute] = useState<RouteOption | null>(null);
   const [activeTripResp, setActiveTripResp] = useState<RouteResponse | null>(null);
   const [activeTripEndpoints, setActiveTripEndpoints] = useState<{ from: RouteEndpoint; to: RouteEndpoint } | null>(null);
+  const [tripUsedGemini, setTripUsedGemini] = useState(false);
   const [savedQuery, setSavedQuery] = useState('');
   const [openEditorSignal, setOpenEditorSignal] = useState(0);
   const [pickMapMode, setPickMapMode] = useState<'from' | 'to' | null>(null);
@@ -789,7 +790,13 @@ export default function App() {
   );
 
   const handleTripLoaded = useCallback(
-    (resp: RouteResponse, from: RouteEndpoint, to: RouteEndpoint, query: string) => {
+    (
+      resp: RouteResponse,
+      from: RouteEndpoint,
+      to: RouteEndpoint,
+      query: string,
+      usedGemini = false
+    ) => {
       const m = mapViewRef.current?.map;
       if (m && !savedCameraRef.current) {
         const c = m.getCenter();
@@ -801,6 +808,7 @@ export default function App() {
         };
       }
       setSavedQuery(query);
+      setTripUsedGemini(usedGemini);
       setActiveTripEndpoints({ from, to });
       setActiveTripResp(resp);
       if (resp.options && resp.options.length > 0) {
@@ -815,6 +823,7 @@ export default function App() {
   const handleCloseTrip = useCallback((clearQuery = false) => {
     setActiveTripResp(null);
     setActiveTripEndpoints(null);
+    setTripUsedGemini(false);
     handleSelectRoute(null);
     if (clearQuery) setSavedQuery('');
     const cam = savedCameraRef.current;
@@ -855,7 +864,7 @@ export default function App() {
         const res = await fetch(`/api/route?${params.toString()}`);
         const data = (await res.json()) as RouteResponse;
         if (res.ok && data.ok) {
-          handleTripLoaded(data, from, to, `${from.label} to ${to.label}`);
+          handleTripLoaded(data, from, to, `${from.label} to ${to.label}`, false);
         }
       } catch {
         // leave current trip displayed on network failure
@@ -926,6 +935,7 @@ export default function App() {
           isNight={lightSolar.nightFactor >= 0.45}
           from={activeTripEndpoints.from}
           to={activeTripEndpoints.to}
+          usedGemini={tripUsedGemini}
         />
       )}
 

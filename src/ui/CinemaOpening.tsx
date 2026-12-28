@@ -45,7 +45,13 @@ interface CinemaOpeningProps {
   bootMessage: string | null;
   onSearchVehicles: (query: string) => VehicleSearchResult | null;
   onSelectVehicleMatch: (busId: string) => void;
-  onTripLoaded: (resp: RouteResponse, from: RouteEndpoint, to: RouteEndpoint, query: string) => void;
+  onTripLoaded: (
+    resp: RouteResponse,
+    from: RouteEndpoint,
+    to: RouteEndpoint,
+    query: string,
+    usedGemini?: boolean
+  ) => void;
   pickMapMode: 'from' | 'to' | null;
   onSetPickMapMode: (mode: 'from' | 'to' | null) => void;
   pickedEndpoint: { slot: 'from' | 'to'; endpoint: RouteEndpoint; nonce: number } | null;
@@ -262,7 +268,7 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
         setMatchesOpen(false);
         setEditorOpen(false);
         onSetPickMapMode(null);
-        onTripLoaded(data, from, to, labelQuery);
+        onTripLoaded(data, from, to, labelQuery, false);
       } catch (err) {
         setStatusNote(err instanceof Error ? err.message : 'Route search failed.');
         setMatchesOpen(true);
@@ -377,7 +383,7 @@ export const CinemaOpening: React.FC<CinemaOpeningProps> = ({
           setToText(toEndpoint.label);
           setMatchesOpen(false);
           setEditorOpen(false);
-          onTripLoaded(data.route, fromEndpoint, toEndpoint, q);
+          onTripLoaded(data.route, fromEndpoint, toEndpoint, q, Boolean(data.usedGemini));
         } else {
           setStatusNote('Pick a starting place and destination.');
           setEditorOpen(true);

@@ -620,9 +620,9 @@
   .opening-scrim {
     background: linear-gradient(
       to bottom,
-      rgb(var(--paper) / 0.95),
-      rgb(var(--paper) / 0.80) 18%,
-      transparent 31%,
+      rgb(var(--paper) / 0.96),
+      rgb(var(--paper) / 0.86) 20%,
+      transparent 33%,
       transparent 63%,
       rgb(var(--paper) / 0.84) 76%,
       rgb(var(--paper) / 0.98)

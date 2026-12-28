@@ -10,7 +10,7 @@
     "build:server": "node scripts/build-server.mjs",
     "start": "node dist-server/index.cjs",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/router.test.mjs",
+    "test": "node tests/router.test.mjs && node tests/geminiAsk.test.mjs",
     "prepare-data": "node scripts/prepare-data.mjs"
   },
   "dependencies": {

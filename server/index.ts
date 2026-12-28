@@ -332,12 +332,15 @@ function startServer(): void {
         return;
       }
       const health = busFeed.getHealth();
+      const geminiStatus = geminiAsk.getStatus();
       sendJson(req, res, 200, {
         ok: true,
         uptimeSec: Math.round(process.uptime()),
         busFeedStatus: health.busFeedStatus,
         lastFetchAt: health.lastFetchAt,
         lastError: health.lastError,
+        hasGeminiKey: geminiStatus.hasKey,
+        gemini: geminiStatus,
       });
       return;
     }
@@ -371,9 +374,11 @@ function startServer(): void {
     }
 
     if (pathname === '/api/config') {
+      const geminiStatus = geminiAsk.getStatus();
       sendJson(req, res, 200, {
         ok: true,
-        hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+        hasGeminiKey: geminiStatus.hasKey,
+        gemini: geminiStatus,
       });
       return;
     }
@@ -532,8 +537,14 @@ function startServer(): void {
           .ask({
             query: String(body.query || ''),
             ip: clientIp,
-            istSec: Number.isFinite(body.istSeconds) ? Number(body.istSeconds) : 9 * 3600,
-            dayOfWeek: Number.isFinite(body.dayOfWeek) ? Number(body.dayOfWeek) : 1,
+            istSec:
+              typeof body.istSeconds === 'number' && Number.isFinite(body.istSeconds)
+                ? body.istSeconds
+                : undefined,
+            dayOfWeek:
+              typeof body.dayOfWeek === 'number' && Number.isFinite(body.dayOfWeek)
+                ? body.dayOfWeek
+                : undefined,
           })
           .then((result) => {
             sendJson(req, res, result.rateLimited ? 429 : 200, result, true);
