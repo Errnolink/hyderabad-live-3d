@@ -321,7 +321,6 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
 
       const margin = isPhone ? 12 : 18;
       const placedLabels: Rect[] = [];
-      const defaultLengths = isPhone ? [36, 62] : [68, 118];
 
       if (!crowded) {
         for (let i = 0; i < steps.length; i++) {
@@ -335,6 +334,14 @@ export const CinemaTrip: React.FC<CinemaTripProps> = ({
           const px = pts[i].x;
           const py = pts[i].y;
 
+          const defaultLengths =
+            isPhone && st.role === 'transfer'
+              ? [48, 74]
+              : isPhone
+                ? [38, 64]
+                : st.role === 'finish'
+                  ? [54, 88, 122]
+                  : [68, 118];
           // Preferred octant order
           const preferred =
             st.role === 'origin'

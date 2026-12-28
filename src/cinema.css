@@ -39,8 +39,8 @@
 
 .cinema-opening button,
 .cinema-opening input,
-.cinema-trip button,
-.cinema-follow button {
+.cinema-trip button:not(.cinema-back),
+.cinema-follow button:not(.cinema-back) {
   border: 0;
   border-radius: 0;
   padding: 0;
@@ -628,7 +628,7 @@
   .cinema-opening .city {
     top: calc(var(--top) + 8px);
     left: var(--edge);
-    right: calc(var(--edge) + 38px);
+    right: var(--edge);
     bottom: auto;
   }
 
@@ -700,7 +700,7 @@
   .cinema-opening .ask:has(.cinema-editor) {
     top: calc(var(--top) + 10px);
     bottom: auto;
-    right: calc(var(--edge) + 38px);
+    right: var(--edge);
   }
 
   .cinema-opening .matches,
@@ -766,8 +766,19 @@
   }
 
   .maplibregl-ctrl-top-right {
-    top: max(12px, env(safe-area-inset-top));
+    top: 40%;
     right: max(6px, env(safe-area-inset-right));
+    opacity: 0.45;
+  }
+
+  .maplibregl-ctrl-top-right:active,
+  .maplibregl-ctrl-top-right:focus-within {
+    opacity: 1;
+  }
+
+  .maplibregl-ctrl-group button {
+    width: 38px !important;
+    height: 38px !important;
   }
 }
 

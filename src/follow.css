@@ -28,6 +28,30 @@
   padding: 0 4px;
 }
 
+.follow-scrim {
+  position: absolute;
+  z-index: 21;
+  pointer-events: none;
+  margin-top: -158px;
+  height: 300px;
+}
+
+.follow-scrim::before {
+  content: '';
+  position: absolute;
+  inset: -52px -72px;
+  background: rgb(var(--paper) / 0.86);
+  mask-image:
+    linear-gradient(to right, transparent, #000 72px, #000 calc(100% - 72px), transparent),
+    linear-gradient(transparent, #000 68px, #000 calc(100% - 68px), transparent);
+  mask-composite: intersect;
+  -webkit-mask-image:
+    linear-gradient(to right, transparent, #000 72px, #000 calc(100% - 72px), transparent),
+    linear-gradient(transparent, #000 68px, #000 calc(100% - 68px), transparent);
+  -webkit-mask-composite: source-in;
+  pointer-events: none;
+}
+
 .follow-pin {
   position: absolute;
   left: 0;
@@ -38,7 +62,7 @@
   border-radius: 50%;
   box-shadow: 0 0 0 2px rgb(var(--paper)), inset 0 0 0 2px rgb(var(--paper));
   pointer-events: none;
-  z-index: 23;
+  z-index: 25;
 }
 
 .follow-leader {
@@ -48,7 +72,7 @@
   height: 100%;
   pointer-events: none;
   color: var(--line);
-  z-index: 22;
+  z-index: 23;
   overflow: visible;
 }
 
@@ -61,15 +85,9 @@
 }
 
 .follow-caption {
-  --feather: 72px;
-  --density: 0.91;
   position: absolute;
   z-index: 24;
   pointer-events: none;
-}
-
-.follow-caption::before {
-  top: calc(-1 * var(--feather) - 140px);
 }
 
 .follow-caption header {
@@ -190,12 +208,19 @@
     height: 36px;
   }
 
-  .follow-caption {
-    --feather: 42px;
+  .follow-scrim {
+    margin-top: -120px;
+    height: 245px;
   }
 
-  .follow-caption::before {
-    top: calc(-1 * var(--feather) - 115px);
+  .follow-scrim::before {
+    inset: -38px -34px;
+    mask-image:
+      linear-gradient(to right, transparent, #000 34px, #000 calc(100% - 34px), transparent),
+      linear-gradient(transparent, #000 42px, #000 calc(100% - 42px), transparent);
+    -webkit-mask-image:
+      linear-gradient(to right, transparent, #000 34px, #000 calc(100% - 34px), transparent),
+      linear-gradient(transparent, #000 42px, #000 calc(100% - 42px), transparent);
   }
 
   .follow-caption header {

@@ -41,6 +41,7 @@ export class MapView {
   private resizeObserver: ResizeObserver | null = null;
   private userZoomOrEase = false;
   private lastVisibility: LayerVisibility = { metro: true, bus: true, mmts: true };
+  private selectedStationId: string | null = null;
   private activeRoute: RouteOption | null = null;
   private onPickCoord?: (lng: number, lat: number) => void;
   private pendingNetwork: {
@@ -234,7 +235,19 @@ export class MapView {
   public setLayerVisibility(vis: LayerVisibility): void {
     this.lastVisibility = vis;
     if (this.styleReady) {
-      applyStyleLayerVisibility(this.map, vis.metro, vis.mmts);
+      applyStyleLayerVisibility(this.map, vis.metro, vis.mmts, this.selectedStationId);
+    }
+  }
+
+  public setSelectedStationId(id: string | null): void {
+    this.selectedStationId = id;
+    if (this.styleReady) {
+      applyStyleLayerVisibility(
+        this.map,
+        this.lastVisibility.metro,
+        this.lastVisibility.mmts,
+        this.selectedStationId
+      );
     }
   }
 

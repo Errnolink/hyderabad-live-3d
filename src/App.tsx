@@ -183,15 +183,10 @@ export default function App() {
   const [perfFps, setPerfFps] = useState<number | null>(null);
 
   const applyCssTokens = useCallback((palette: ReturnType<typeof buildCityPalette>) => {
-    const root = document.documentElement.style;
-    root.setProperty('--surface', palette.uiSurface);
-    root.setProperty('--ink', palette.uiInk);
-    root.setProperty('--muted', palette.uiMuted);
-    root.setProperty('--rule', palette.uiRule);
-    root.setProperty('--accent', palette.uiAccent);
+    // Cinema ink/accent/paper tokens live in src/styles.css (:root / html[data-theme='light']).
     document.documentElement.setAttribute('data-theme', palette.isDarkUi ? 'dark' : 'light');
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute('content', palette.uiSurface);
+    if (metaTheme) metaTheme.setAttribute('content', palette.isDarkUi ? '#060C12' : '#F4F1E8');
   }, []);
 
   // Sync visibility to both Three.js and MapLibre GeoJSON rail/station layers
@@ -230,6 +225,7 @@ export default function App() {
     setSelectedVehicle(null);
     setSelectedStation(null);
     overlayRef.current?.updateSelection(null, null);
+    mapViewRef.current?.setSelectedStationId(null);
   }, []);
 
   const selectTarget = useCallback((target: SelectedTarget | null, shouldFocus = true) => {
@@ -245,8 +241,9 @@ export default function App() {
     const real = computeHyderabadSolarState(new Date(), null);
     const nowMs = Date.now();
 
-    if (target.type === 'vehicle') {
-      followingRef.current = true;
+      if (target.type === 'vehicle') {
+        mapViewRef.current?.setSelectedStationId(null);
+        followingRef.current = true;
       setFollowing(true);
       setSelectedStation(null);
 
@@ -300,6 +297,7 @@ export default function App() {
         setSelectedStation({ info, departures });
         const alt = target.kind === 'metro' ? 11.5 : 0.4;
         overlayRef.current?.updateSelection(target, [info.lng, info.lat, alt]);
+        mapViewRef.current?.setSelectedStationId(info.id);
         if (shouldFocus) mapViewRef.current?.focusOnStation(info.lng, info.lat);
       } else {
         clearSelection();

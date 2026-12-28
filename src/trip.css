@@ -9,7 +9,8 @@
     radial-gradient(ellipse 52% 36% at 18% 92%, rgb(var(--paper) / 0.90), transparent 84%);
 }
 
-.cinema-back {
+.cinema-trip .cinema-back,
+.cinema-follow .cinema-back {
   position: absolute;
   top: var(--top);
   left: var(--edge);
@@ -17,10 +18,16 @@
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  font-size: 22px;
-  font-weight: 570;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: 23px;
+  font-weight: 650;
   letter-spacing: -0.025em;
   color: var(--ink);
+  cursor: pointer;
   --feather: 18px;
   --density: 0.86;
 }
@@ -41,9 +48,9 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px 20px;
-  --density: 0.92;
-  --feather: 60px;
-  z-index: 24;
+  --density: 0.90;
+  --feather: 34px;
+  z-index: 23;
 }
 
 .journey-title h1 {
@@ -83,14 +90,17 @@
 
 .journey-actions button {
   min-width: auto;
-  min-height: 36px;
-  font-size: 15px;
-  font-weight: 520;
+  min-height: 28px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--support);
+  opacity: 0.72;
   border-bottom: 1px solid transparent;
 }
 
-.journey-actions button:hover {
+.journey-actions button:hover,
+.journey-actions button:focus-visible {
+  opacity: 1;
   color: var(--signal);
   border-bottom-color: var(--signal);
 }
@@ -146,7 +156,7 @@
   width: min(760px, calc(100vw - var(--edge) * 2 - 360px));
   --feather: 68px;
   --density: 0.94;
-  z-index: 24;
+  z-index: 23;
 }
 
 .choices button {
@@ -240,7 +250,7 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 22;
+  z-index: 25;
 }
 
 .stop {
@@ -318,6 +328,11 @@
   margin: 2px 0 0;
 }
 
+.label .step-top {
+  color: var(--ink);
+  opacity: 0.92;
+}
+
 .label b {
   font-weight: 620;
 }
@@ -341,7 +356,7 @@
 }
 
 .stop.finish h2 {
-  font-size: 1.65em;
+  font-size: 2.15em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -423,8 +438,10 @@
     );
   }
 
-  .cinema-back {
-    font-size: 18px;
+  .cinema-trip .cinema-back,
+  .cinema-follow .cinema-back {
+    font-size: 19px;
+    font-weight: 650;
     gap: 8px;
   }
 
@@ -436,7 +453,7 @@
   .journey-title {
     top: calc(var(--top) + 46px);
     left: var(--edge);
-    right: calc(var(--edge) + 34px);
+    right: var(--edge);
     max-width: none;
     gap: 4px 12px;
     --feather: 22px;
@@ -450,7 +467,7 @@
   .journey-meta {
     position: fixed;
     top: calc(var(--top) + 11px);
-    right: calc(var(--edge) + 38px);
+    right: var(--edge);
     font-size: 13px;
   }
 
@@ -513,6 +530,14 @@
   .stop.finish::after {
     width: 12px;
     height: 12px;
+  }
+
+  .stop.finish h2 {
+    font-size: 1.9em;
+  }
+
+  .stop.finish .label {
+    text-align: center;
   }
 
   .cinema-trip[data-crowded='true'] .trip-steps {

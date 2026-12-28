@@ -76,6 +76,13 @@ html, body, #root {
 .maplibregl-ctrl-top-right {
   top: max(16px, env(safe-area-inset-top));
   right: max(16px, env(safe-area-inset-right));
+  opacity: 0.42;
+  transition: opacity 160ms ease;
+}
+
+.maplibregl-ctrl-top-right:hover,
+.maplibregl-ctrl-top-right:focus-within {
+  opacity: 1;
 }
 
 .maplibregl-ctrl-group {

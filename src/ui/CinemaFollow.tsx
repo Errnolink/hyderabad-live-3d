@@ -45,6 +45,7 @@ export const CinemaFollow: React.FC<CinemaFollowProps> = ({
   isNight,
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const scrimRef = useRef<HTMLDivElement | null>(null);
   const pinRef = useRef<HTMLDivElement | null>(null);
   const leaderSvgRef = useRef<SVGSVGElement | null>(null);
   const leaderPathRef = useRef<SVGPathElement | null>(null);
@@ -73,11 +74,12 @@ export const CinemaFollow: React.FC<CinemaFollowProps> = ({
 
     const update = () => {
       const root = rootRef.current;
+      const scrim = scrimRef.current;
       const pin = pinRef.current;
       const svg = leaderSvgRef.current;
       const pathEl = leaderPathRef.current;
       const cap = captionRef.current;
-      if (!root || !pin || !svg || !pathEl || !cap) return;
+      if (!root || !scrim || !pin || !svg || !pathEl || !cap) return;
 
       const vw = root.clientWidth || window.innerWidth;
       const vh = root.clientHeight || window.innerHeight;
@@ -116,6 +118,10 @@ export const CinemaFollow: React.FC<CinemaFollowProps> = ({
         cap.style.top = `${railY}px`;
         cap.style.width = 'auto';
         cap.setAttribute('data-side', 'phone');
+        scrim.style.left = `${edge}px`;
+        scrim.style.right = `${edge}px`;
+        scrim.style.top = `${railY}px`;
+        scrim.style.width = 'auto';
       } else {
         // Desktop NE diagonal -> horizontal rail straight under the title (with hysteresis flip to NW if near right edge)
         const capW = station ? Math.min(560, vw * 0.39) : vehicle?.kind === 'bus' ? Math.min(480, vw * 0.32) : Math.min(540, vw * 0.36);
@@ -142,6 +148,10 @@ export const CinemaFollow: React.FC<CinemaFollowProps> = ({
         cap.style.top = `${railY.toFixed(1)}px`;
         cap.style.width = `${capW.toFixed(0)}px`;
         cap.setAttribute('data-side', flip ? 'left' : 'right');
+        scrim.style.left = cap.style.left;
+        scrim.style.right = 'auto';
+        scrim.style.top = cap.style.top;
+        scrim.style.width = cap.style.width;
       }
     };
 
@@ -189,12 +199,13 @@ export const CinemaFollow: React.FC<CinemaFollowProps> = ({
         )}
       </div>
 
+      <div ref={scrimRef} className="follow-scrim" aria-hidden="true" />
       <div ref={pinRef} className="follow-pin" aria-hidden="true" />
       <svg ref={leaderSvgRef} className="follow-leader" aria-hidden="true">
         <path ref={leaderPathRef} />
       </svg>
 
-      <div ref={captionRef} className="follow-caption local-ink">
+      <div ref={captionRef} className="follow-caption">
         {vehicle ? (
           <>
             <header>

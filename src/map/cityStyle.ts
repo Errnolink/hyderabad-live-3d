@@ -511,13 +511,14 @@ export function setNetworkGeoJson(
   if (stSrc) {
     const stFeatures: Array<{
       type: 'Feature';
-      properties: { name: string; mode: string; color: string };
+      properties: { id: string; name: string; mode: string; color: string };
       geometry: { type: 'Point'; coordinates: [number, number] };
     }> = [];
     for (const s of metroStations) {
       stFeatures.push({
         type: 'Feature',
         properties: {
+          id: s.id,
           name: s.name,
           mode: 'metro',
           color: s.isInterchange || s.lines.length > 1 ? '#FFFFFF' : s.lines[0]?.color ?? '#E31E24',
@@ -529,6 +530,7 @@ export function setNetworkGeoJson(
       stFeatures.push({
         type: 'Feature',
         properties: {
+          id: s.id,
           name: s.name,
           mode: 'mmts',
           color: '#C8DCE6',
@@ -655,7 +657,8 @@ export function setActiveRouteGeoJson(
 export function applyStyleLayerVisibility(
   map: MaplibreMap,
   showMetro: boolean,
-  showMmts: boolean
+  showMmts: boolean,
+  excludeStationId?: string | null
 ): void {
   const safeVis = (id: string, visible: boolean) => {
     try {
@@ -674,19 +677,26 @@ export function applyStyleLayerVisibility(
   const modes: string[] = [];
   if (showMetro) modes.push('metro');
   if (showMmts) modes.push('mmts');
-  const filter =
+  const dotFilter =
     modes.length === 0
       ? ['==', ['get', 'mode'], '__none__']
       : modes.length === 2
         ? null
         : ['==', ['get', 'mode'], modes[0]];
-  for (const id of ['station-dot', 'station-name']) {
-    try {
-      if (map.getLayer(id)) {
-        map.setFilter(id, filter as never);
-      }
-    } catch {
-      // ignore
+  try {
+    if (map.getLayer('station-dot')) {
+      map.setFilter('station-dot', dotFilter as never);
     }
+    if (map.getLayer('station-name')) {
+      if (excludeStationId) {
+        const excl = ['!=', ['get', 'id'], excludeStationId];
+        const nameFilter = dotFilter ? ['all', dotFilter, excl] : excl;
+        map.setFilter('station-name', nameFilter as never);
+      } else {
+        map.setFilter('station-name', dotFilter as never);
+      }
+    }
+  } catch {
+    // ignore
   }
 }
