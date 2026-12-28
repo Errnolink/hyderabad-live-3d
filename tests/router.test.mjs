@@ -284,12 +284,13 @@ function verifyBusLegsAgainstRawCsv(rawBusPath, busLegsToCheck) {
   return verified;
 }
 
-function assertRouteInvariants(label, resp, routingIdx, rawTruth, busLegsToCheck, stats, maxMs = 2500) {
+function assertRouteInvariants(label, resp, routingIdx, rawTruth, busLegsToCheck, stats, maxMs = 1500) {
   assert.equal(resp.ok, true, `${label}: ok should be true`);
   assert.ok(resp.searchMs < maxMs, `${label}: searchMs=${resp.searchMs}ms exceeded ${maxMs}ms limit`);
 
   for (const opt of resp.options) {
     assert.ok(opt.legs.length >= 1, `${label} [${opt.tag}]: option has no legs`);
+    assert.ok(!/^Option\s*\d*$/i.test(opt.tag), `${label}: generic label "${opt.tag}" is forbidden`);
     assert.ok(opt.arrSec >= opt.depSec, `${label} [${opt.tag}]: arrSec < depSec`);
 
     const transitLegs = opt.legs.filter((l) => l.mode !== 'walk');
@@ -618,14 +619,35 @@ async function run() {
 
     const opts = askRes1.route.options;
     const minWalk = Math.min(...opts.map((o) => o.walkMeters));
+    const minDur = Math.min(...opts.map((o) => o.totalDurationSec));
     assert.equal(opts[0].walkMeters, minWalk, `Expected option 0 to have min walking (${minWalk}m), got ${opts[0].walkMeters}m`);
     assert.ok(opts.every((o) => o.arrSec <= 18 * 3600), 'All arrive-by options must arrive <= 18:00');
+    const fastestOpt = opts.find((o) => o.tag === 'Fastest');
+    if (fastestOpt) {
+      assert.equal(fastestOpt.totalDurationSec, minDur, `Arrive-by "Fastest" must be shortest duration (${minDur}s), got ${fastestOpt.totalDurationSec}s`);
+    }
     assert.ok(
       opts.some((o) => o.legs.some((l) => l.mode === 'metro')),
       `Expected at least one Metro option for Hitec City -> Charminar before 6, got: ${opts.map(summarizeOption).join(' | ')}`,
     );
     console.log(`\nAsk 1 ("Hitec City to Charminar before 6, not much walking", ${askRes1.route.searchMs}ms):`);
     opts.forEach((o) => console.log('   ' + summarizeOption(o)));
+
+    // 09:00 HITEC City -> Charminar MUST offer a Metro-based route (Blue Line -> Ameerpet -> Red Line -> short bus)
+    const hitec = places.resolveBest('Hitec City');
+    const hitec09 = router.findRoutes({
+      from: endpointFromPlace(hitec),
+      to: endpointFromPlace(charminar),
+      requestedSec: NINE_AM,
+      dayOfWeek: MON,
+    });
+    assertRouteInvariants('HITEC City -> Charminar @ 09:00', hitec09, routingIdx, rawTruth, busLegsToCheck);
+    assert.ok(
+      hitec09.options.some((o) => o.legs.some((l) => l.mode === 'metro')),
+      `Expected Metro+bus option for HITEC City -> Charminar @ 09:00, got: ${hitec09.options.map(summarizeOption).join(' | ')}`,
+    );
+    console.log(`\nHITEC City -> Charminar @ 09:00 (${hitec09.searchMs}ms):`);
+    hitec09.options.forEach((o) => console.log('   ' + summarizeOption(o)));
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   }
@@ -726,7 +748,7 @@ async function run() {
 
   assert.ok(stats.routesFound >= 180, `Expected >=180 routes found across 220 random pairs, got ${stats.routesFound}`);
   assert.ok(metroSharePct >= 15, `Expected Metro leg share >= 15%, got ${metroSharePct.toFixed(1)}%`);
-  assert.ok(p95Ms < 600, `Expected p95 searchMs < 600ms, got ${p95Ms.toFixed(1)}ms`);
+  assert.ok(p95Ms < 350, `Expected p95 searchMs < 350ms, got ${p95Ms.toFixed(1)}ms`);
 
   console.log('\nALL ROUTING & 220-PAIR AUDIT TESTS PASSED');
 }

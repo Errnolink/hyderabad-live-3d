@@ -80,6 +80,7 @@ interface PassConfig {
   transferPenaltySec: number;
   walkPenaltyMult: number;
   busTimeMult?: number;
+  busBasePenaltySec?: number;
   allowBus: boolean;
   allowMetro: boolean;
   allowMmts: boolean;
@@ -538,6 +539,8 @@ export class TransitRouter {
   private patMinK!: Int32Array;
   private curPatStamp = 0;
   private activePatFlags!: Uint8Array;
+  private dayActiveFlags!: Uint8Array;
+  private lastActiveDay = -1;
   private touchedPatList!: Int32Array;
 
   constructor(paths: RouterPaths = {}) {
@@ -633,6 +636,8 @@ export class TransitRouter {
     this.patStamp = new Int32Array(patCount);
     this.patMinK = new Int32Array(patCount);
     this.activePatFlags = new Uint8Array(patCount);
+    this.dayActiveFlags = new Uint8Array(patCount);
+    this.lastActiveDay = -1;
     this.touchedPatList = new Int32Array(patCount);
 
     // Load Metro shapes
@@ -843,13 +848,25 @@ export class TransitRouter {
       seedDistMap.set(s.stopIdx, s.distM);
     }
 
-    // Mark active patterns for day + mode filter
+    // Cache day-of-week service mask flags across passes
     const patCount = this.patterns.length;
+    if (this.lastActiveDay !== dayOfWeek) {
+      for (let p = 0; p < patCount; p++) {
+        this.dayActiveFlags[p] =
+          this.patterns[p].starts.length > 0 && serviceRunsOnDay(this.patterns[p].serviceMask, dayOfWeek)
+            ? 1
+            : 0;
+      }
+      this.lastActiveDay = dayOfWeek;
+    }
     for (let p = 0; p < patCount; p++) {
+      if (this.dayActiveFlags[p] === 0) {
+        this.activePatFlags[p] = 0;
+        continue;
+      }
       const m = this.patModes[p];
-      const modeOk = (m === 0 && pass.allowBus) || (m === 1 && pass.allowMetro) || (m === 2 && pass.allowMmts);
       this.activePatFlags[p] =
-        modeOk && this.patterns[p].starts.length > 0 && serviceRunsOnDay(this.patterns[p].serviceMask, dayOfWeek)
+        (m === 0 && pass.allowBus) || (m === 1 && pass.allowMetro) || (m === 2 && pass.allowMmts)
           ? 1
           : 0;
     }
@@ -894,6 +911,7 @@ export class TransitRouter {
     let bestTargetScore = INF;
     const transitImproved: number[] = [];
     const busTimeMult = pass.busTimeMult ?? 1.0;
+    const busBasePen = pass.busBasePenaltySec ?? 0;
 
     for (let r = 1; r <= MAX_ROUNDS; r++) {
       if (markedCount === 0) break;
@@ -981,7 +999,9 @@ export class TransitRouter {
             if (!mmtsTooFast && arr <= maxAllowedArrSec) {
               const transferPenalty = r > 1 ? (r - 1) * pass.transferPenaltySec : 0;
               const legModePen =
-                pMode === 0 && busTimeMult > 1.0 ? Math.max(0, arr - curBoardDep) * (busTimeMult - 1.0) : 0;
+                pMode === 0 && (busTimeMult > 1.0 || busBasePen > 0)
+                  ? Math.max(0, arr - curBoardDep) * (busTimeMult - 1.0) + busBasePen
+                  : 0;
               const modePen = curTripModePen + legModePen;
               const score = arr + curTripWalkPen + modePen + transferPenalty;
               const targetEgress = targetMap.get(s);
@@ -1057,6 +1077,7 @@ export class TransitRouter {
             const fromM = prevFromMode[s];
             const buffer = r === 1 ? 0 : sameStopTransferBuffer(fromM, pMode);
             const minDep = pArr + buffer;
+            if (minDep > starts[starts.length - 1] + depOff[k]) continue;
             if (curTrip < 0 || minDep < starts[curTrip] + depOff[k]) {
               const tIdx = lowerBoundDep(starts, depOff[k], minDep);
               if (tIdx < starts.length) {
@@ -1728,23 +1749,46 @@ export class TransitRouter {
     };
   }
 
+  private hasModeNear(ep: RouteEndpoint, radiusM: number, modeCode: 0 | 1 | 2): boolean {
+    if (ep.stopIndices) {
+      for (const sIdx of ep.stopIndices) {
+        if (sIdx >= 0 && sIdx < this.stopCount && this.stopMode[sIdx] === modeCode) {
+          return true;
+        }
+      }
+    }
+    const allowBus = modeCode === 0;
+    const allowMetro = modeCode === 1;
+    const allowMmts = modeCode === 2;
+    const hits = this.findNearbyStops(ep.lng, ep.lat, radiusM, 0, 0, allowBus, allowMetro, allowMmts);
+    return hits.length > 0;
+  }
+
   private collectCandidatesForDepartAt(
     from: RouteEndpoint,
     to: RouteEndpoint,
     departSec: number,
     dayOfWeek: number,
   ): CandidatePath[] {
+    const all: CandidatePath[] = [];
+
+    // 1. Run unrestricted fastest pass first; early-exit if disconnected
+    const fastestPass: PassConfig = {
+      name: 'fastest',
+      accessWalkM: 900,
+      egressWalkM: 900,
+      transferPenaltySec: 0,
+      walkPenaltyMult: 1.0,
+      allowBus: true,
+      allowMetro: true,
+      allowMmts: true,
+    };
+    const fastRes = this.runRaptorPass(from, to, departSec, dayOfWeek, fastestPass);
+    if (fastRes.length === 0) return all;
+    for (const c of fastRes) all.push(c);
+
+    // 2. Diversity passes (only run rail passes when rail is actually reachable)
     const passes: PassConfig[] = [
-      {
-        name: 'fastest',
-        accessWalkM: 900,
-        egressWalkM: 900,
-        transferPenaltySec: 0,
-        walkPenaltyMult: 1.0,
-        allowBus: true,
-        allowMetro: true,
-        allowMmts: true,
-      },
       {
         name: 'fewest_changes',
         accessWalkM: 900,
@@ -1765,7 +1809,12 @@ export class TransitRouter {
         allowMetro: true,
         allowMmts: true,
       },
-      {
+    ];
+
+    const fromHasRail = this.hasModeNear(from, 1200, 1) || this.hasModeNear(from, 1200, 2);
+    const toHasRail = this.hasModeNear(to, 1200, 1) || this.hasModeNear(to, 1200, 2);
+    if (fromHasRail && toHasRail) {
+      passes.push({
         name: 'rail_only',
         accessWalkM: 1100,
         egressWalkM: 1100,
@@ -1774,21 +1823,36 @@ export class TransitRouter {
         allowBus: false,
         allowMetro: true,
         allowMmts: true,
-      },
-      {
-        name: 'rail_plus_feeder',
+      });
+    }
+
+    const metroMajority = (c: CandidatePath) => {
+      let metroSec = 0;
+      let transitSec = 0;
+      for (const s of c.steps) {
+        if (s.isWalk) continue;
+        const dur = Math.max(0, s.arrSec - s.depSec);
+        transitSec += dur;
+        if (this.patterns[s.patIdx].mode === 1) metroSec += dur;
+      }
+      return transitSec > 0 && metroSec >= transitSec * 0.4;
+    };
+    const nearMetro = this.hasModeNear(from, 1400, 1) || this.hasModeNear(to, 1400, 1);
+    if (nearMetro && !fastRes.some(metroMajority)) {
+      passes.push({
+        name: 'metro_feeder',
         accessWalkM: 1000,
         egressWalkM: 1000,
-        transferPenaltySec: 60,
+        transferPenaltySec: 45,
         walkPenaltyMult: 1.0,
-        busTimeMult: 1.55,
+        busTimeMult: 2.35,
+        busBasePenaltySec: 600,
         allowBus: true,
         allowMetro: true,
         allowMmts: true,
-      },
-    ];
+      });
+    }
 
-    const all: CandidatePath[] = [];
     for (const p of passes) {
       const res = this.runRaptorPass(from, to, departSec, dayOfWeek, p);
       for (const c of res) all.push(c);
@@ -1917,19 +1981,33 @@ export class TransitRouter {
     // Pick up to 4 truly distinct options
     const picked: CandidatePath[] = pool.slice(0, 4);
 
-    // Keep at least one reasonable Metro option (and rail option) if available and not drastically slower
+    // Keep at least one reasonable Metro-majority (or Metro) option and rail option if available
     const usesMetro = (c: CandidatePath) =>
       c.steps.some((s) => !s.isWalk && this.patterns[s.patIdx].mode === 1);
+    const isMetroMajority = (c: CandidatePath) => {
+      let metroSec = 0;
+      let transitSec = 0;
+      for (const s of c.steps) {
+        if (s.isWalk) continue;
+        const dur = Math.max(0, s.arrSec - s.depSec);
+        transitSec += dur;
+        if (this.patterns[s.patIdx].mode === 1) metroSec += dur;
+      }
+      return transitSec > 0 && metroSec >= transitSec * 0.4;
+    };
     const usesRail = (c: CandidatePath) =>
       c.steps.some((s) => !s.isWalk && (this.patterns[s.patIdx].mode === 1 || this.patterns[s.patIdx].mode === 2));
+    const maxMetroDur = Math.min(fastestDur * 1.45 + 900, fastestDur + 1500);
     const maxRailDur = Math.min(fastestDur * 1.5 + 900, fastestDur + 1800);
-    if (!picked.some(usesMetro)) {
-      const metroCand =
-        pool.filter((c) => usesMetro(c) && c.totalDurationSec <= maxRailDur).sort(comparePref)[0] ??
-        deduped.filter((c) => usesMetro(c) && c.totalDurationSec <= maxRailDur).sort(comparePref)[0];
-      if (metroCand) {
+    if (!picked.some(isMetroMajority)) {
+      const bestMetroCand =
+        deduped.filter((c) => isMetroMajority(c) && c.totalDurationSec <= maxMetroDur).sort(comparePref)[0] ??
+        (picked.some(usesMetro)
+          ? undefined
+          : deduped.filter((c) => usesMetro(c) && c.totalDurationSec <= maxRailDur).sort(comparePref)[0]);
+      if (bestMetroCand && !picked.some((x) => x.signature === bestMetroCand.signature)) {
         if (picked.length < 4) {
-          picked.push(metroCand);
+          picked.push(bestMetroCand);
         } else if (picked.length > 1) {
           // Prefer replacing the last bus-only option (keep option 0 and any MMTS option if possible)
           let replaceIdx = picked.length - 1;
@@ -1939,7 +2017,7 @@ export class TransitRouter {
               break;
             }
           }
-          picked[replaceIdx] = metroCand;
+          picked[replaceIdx] = bestMetroCand;
         }
       }
     }
@@ -1956,22 +2034,46 @@ export class TransitRouter {
       }
     }
 
-    // Compute honest tags (honoring user's preference FIRST on option 0)
+    // Compute honest tags (never emit generic "Option N")
     const minArr = Math.min(...picked.map((c) => c.arrSec));
-    const maxDep = Math.max(...picked.map((c) => c.depSec));
     const minDur = Math.min(...picked.map((c) => c.totalDurationSec));
     const minTransfers = Math.min(...picked.map((c) => c.transfers));
     const minWalk = Math.min(...picked.map((c) => c.walkMeters));
     const usedTags = new Set<string>();
+    const first = picked[0];
+
+    const describeDiff = (c: CandidatePath): string => {
+      const hasMetro = c.steps.some((s) => !s.isWalk && this.patterns[s.patIdx].mode === 1);
+      const hasBus = c.steps.some((s) => !s.isWalk && this.patterns[s.patIdx].mode === 0);
+      const hasMmts = c.usesMmts2019;
+      const modeCandidates: string[] = [];
+      if (hasMetro && !hasBus && !hasMmts) modeCandidates.push('Metro only');
+      if (hasMetro && hasMmts) modeCandidates.push('Metro + MMTS');
+      if (hasMetro && hasBus) modeCandidates.push('Metro + bus');
+      if (hasMmts && hasBus) modeCandidates.push('MMTS + bus');
+      if (hasMmts) modeCandidates.push('Via MMTS');
+      if (hasMetro) modeCandidates.push('Via Metro');
+      if (!hasMetro && !hasMmts && hasBus) modeCandidates.push('Bus only');
+      if (c.totalDurationSec < first.totalDurationSec) modeCandidates.push('Shorter trip');
+      if (c.walkMeters < first.walkMeters) modeCandidates.push('Less walking');
+      if (c.transfers < first.transfers) modeCandidates.push('Fewer changes');
+      if (c.depSec > first.depSec) modeCandidates.push('Later departure');
+      if (c.depSec < first.depSec) modeCandidates.push('Earlier departure');
+      modeCandidates.push('Alternative bus', 'Other route', 'Backup route');
+      for (const label of modeCandidates) {
+        if (!usedTags.has(label)) return label;
+      }
+      return 'Other route';
+    };
 
     const options: RouteOption[] = [];
     for (let i = 0; i < picked.length; i++) {
       const c = picked[i];
-      let tag = 'Option';
+      let tag = '';
 
-      const isFastest = isArriveBy
-        ? c.depSec === maxDep || c.totalDurationSec === minDur
-        : c.arrSec === minArr || c.totalDurationSec === minDur;
+      // When arriving by a deadline, Fastest must be the shortest trip shown.
+      // When departing at a time, Fastest must be the earliest arrival shown.
+      const isFastest = isArriveBy ? c.totalDurationSec === minDur : c.arrSec === minArr;
 
       if (i === 0 && preference === 'least_walking' && c.walkMeters === minWalk) {
         tag = 'Least walking';
@@ -1979,7 +2081,11 @@ export class TransitRouter {
         tag = c.transfers === 0 ? 'Direct' : 'Fewest changes';
       } else if (i === 0 && preference === 'fastest' && isFastest) {
         tag = 'Fastest';
-      } else if (c.transfers === 0 && !usedTags.has('Direct') && (picked.length === 1 || !isFastest || picked.some((x) => x.transfers > 0))) {
+      } else if (
+        c.transfers === 0 &&
+        !usedTags.has('Direct') &&
+        (picked.length === 1 || !isFastest || picked.some((x) => x.transfers > 0))
+      ) {
         tag = isFastest && preference === 'fastest' && !usedTags.has('Fastest') ? 'Fastest' : 'Direct';
       } else if (isFastest && !usedTags.has('Fastest')) {
         tag = 'Fastest';
@@ -1989,20 +2095,8 @@ export class TransitRouter {
         tag = 'Fewest changes';
       } else if (c.walkMeters === minWalk && !usedTags.has('Least walking')) {
         tag = 'Least walking';
-      } else if (c.steps.every((s) => s.isWalk || this.patterns[s.patIdx].mode === 1) && !usedTags.has('Metro only')) {
-        tag = 'Metro only';
-      } else if (c.usesMmts2019 && !usedTags.has('Via MMTS')) {
-        tag = 'Via MMTS';
-      } else if (c.steps.every((s) => s.isWalk || this.patterns[s.patIdx].mode === 0) && !usedTags.has('Bus only')) {
-        tag = 'Bus only';
-      } else if (
-        c.steps.some((s) => !s.isWalk && this.patterns[s.patIdx].mode === 1) &&
-        c.steps.some((s) => !s.isWalk && this.patterns[s.patIdx].mode === 0) &&
-        !usedTags.has('Metro + Bus')
-      ) {
-        tag = 'Metro + Bus';
       } else {
-        tag = `Option ${i + 1}`;
+        tag = describeDiff(c);
       }
 
       usedTags.add(tag);
@@ -2071,12 +2165,13 @@ export class TransitRouter {
         allowMmts: true,
       },
       {
-        name: 'rail_plus_feeder',
+        name: 'metro_feeder',
         accessWalkM: 1000,
         egressWalkM: 1000,
-        transferPenaltySec: 60,
+        transferPenaltySec: 45,
         walkPenaltyMult: 1.0,
-        busTimeMult: 1.55,
+        busTimeMult: 2.35,
+        busBasePenaltySec: 600,
         allowBus: true,
         allowMetro: true,
         allowMmts: true,
@@ -2153,16 +2248,29 @@ export class TransitRouter {
 
     // Handle no-service-at-this-hour (e.g. 01:30 after last train/bus)
     if (options.length === 0) {
+      const isNightHour = requestedSec < 6 * 3600 || requestedSec >= 21 * 3600;
       const searchTimes: Array<{ day: number; sec: number }> = [];
-      if (requestedSec < MORNING_START_SEC) {
-        searchTimes.push({ day: dayOfWeek, sec: MORNING_START_SEC });
-        searchTimes.push({ day: dayOfWeek, sec: MORNING_START_SEC + 1800 });
-        searchTimes.push({ day: dayOfWeek, sec: MORNING_START_SEC + 3600 });
+      if (isNightHour) {
+        const probeDay = requestedSec < MORNING_START_SEC ? dayOfWeek : (dayOfWeek + 1) % 7;
+        searchTimes.push({ day: probeDay, sec: MORNING_START_SEC });
+        searchTimes.push({ day: probeDay, sec: MORNING_START_SEC + 1800 });
+        searchTimes.push({ day: probeDay, sec: MORNING_START_SEC + 3600 });
       } else {
-        const nextDay = (dayOfWeek + 1) % 7;
-        searchTimes.push({ day: nextDay, sec: MORNING_START_SEC });
-        searchTimes.push({ day: nextDay, sec: MORNING_START_SEC + 1800 });
-        searchTimes.push({ day: nextDay, sec: MORNING_START_SEC + 3600 });
+        // Daytime disconnected pair: run one lightweight fastest probe at 09:00 before returning no route
+        const probePass: PassConfig = {
+          name: 'day_probe',
+          accessWalkM: 900,
+          egressWalkM: 900,
+          transferPenaltySec: 0,
+          walkPenaltyMult: 1.0,
+          allowBus: true,
+          allowMetro: true,
+          allowMmts: true,
+        };
+        const probeRes = this.runRaptorPass(from, to, 9 * 3600, dayOfWeek, probePass);
+        if (probeRes.length > 0) {
+          searchTimes.push({ day: dayOfWeek, sec: 9 * 3600 });
+        }
       }
 
       let nextOptions: RouteOption[] = [];
