@@ -1,0 +1,33 @@
+# Hyderabad Live 3D
+
+City buses, metro and MMTS trains of Hyderabad, moving on one 3D map.
+
+- **Buses:** live positions from [reclaim.city](https://github.com/reclaimchennai/tgsrtc), usually about 3 minutes old.
+- **Metro:** placed by the current timetable. There is no public live feed.
+- **MMTS:** placed by the 2019 to 2020 timetable, the newest one that is openly available. Times may be off.
+
+Click a vehicle to follow it, or a station to see what comes next. Every panel says where its information comes from.
+
+## Run it
+
+Needs Node.js 22 or newer. No API key.
+
+```sh
+npm install
+npm run dev      # http://localhost:4000
+```
+
+For production: `npm run build`, then `npm start`. The server listens on `PORT`.
+
+## Built with
+
+React, Three.js, MapLibre and a small Node.js server. Made with Gemini in Google Antigravity for Gemini 4 Sprints, Hyderabad.
+
+## Data and credits
+
+- Bus positions, bus routes and metro timetable: [reclaim.city](https://github.com/reclaimchennai/India_GTFS), ODbL
+- City bus routes: Open Data Telangana
+- Map, rails and stations: © OpenStreetMap contributors, ODbL
+- Map tiles: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles
+
+The code is MIT licensed. The data keeps its own licences.
