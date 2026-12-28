@@ -217,7 +217,7 @@ export class MapView {
           ],
           {
             padding: isPhone
-              ? { top: 110, bottom: 260, left: 40, right: 40 }
+              ? { top: 112, bottom: 315, left: 32, right: 32 }
               : { top: 90, bottom: 90, left: 390, right: 120 },
             pitch: 50,
             maxZoom: 15.6,

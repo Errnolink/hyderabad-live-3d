@@ -75,6 +75,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
   liveBusLegIds,
   onSearchVehicles,
   onSelectVehicleMatch,
+  onRouteResultsChange,
 }) => {
   const [askText, setAskText] = useState('');
   const [askLoading, setAskLoading] = useState(false);
@@ -97,9 +98,17 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
   const [routeResp, setRouteResp] = useState<RouteResponse | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [mobileFormFolded, setMobileFormFolded] = useState(false);
+  const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
 
   const suggestAbortRef = useRef<AbortController | null>(null);
   const lastPickedNonceRef = useRef<number>(-1);
+  const touchStartYRef = useRef<number | null>(null);
+
+  const hasFoldedResults = Boolean(open && mobileFormFolded && routeResp && routeResp.options.length > 0);
+  useEffect(() => {
+    onRouteResultsChange?.(hasFoldedResults);
+  }, [hasFoldedResults, onRouteResultsChange]);
 
   // Sync map-picked coordinate into From or To
   useEffect(() => {
@@ -161,6 +170,12 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
           sec: String(Math.round(reqSec)),
           day: String(realDayOfWeek),
         });
+        if (from.stopIndices && from.stopIndices.length > 0) {
+          params.set('fromStops', from.stopIndices.join(','));
+        }
+        if (to.stopIndices && to.stopIndices.length > 0) {
+          params.set('toStops', to.stopIndices.join(','));
+        }
         const res = await fetch(`/api/route?${params.toString()}`);
         const data = (await res.json()) as RouteResponse;
         if (!res.ok || !data.ok) {
@@ -169,8 +184,11 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
         setRouteResp(data);
         if (data.options && data.options.length > 0) {
           onSelectRoute(data.options[0]);
+          setMobileFormFolded(true);
+          setMobileSheetExpanded(false);
         } else {
           onSelectRoute(null);
+          setMobileFormFolded(false);
         }
       } catch (err) {
         setRouteError(err instanceof Error ? err.message : 'Route search failed');
@@ -201,6 +219,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
       lng: place.lng,
       lat: place.lat,
       kind: place.kind,
+      stopIndices: place.stopIndices,
     };
     if (slot === 'from') {
       setFromEndpoint(ep);
@@ -342,6 +361,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
           lng: data.resolvedFrom.lng,
           lat: data.resolvedFrom.lat,
           kind: data.resolvedFrom.kind,
+          stopIndices: data.resolvedFrom.stopIndices,
         });
         setFromText(data.resolvedFrom.name);
       }
@@ -352,6 +372,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
           lng: data.resolvedTo.lng,
           lat: data.resolvedTo.lat,
           kind: data.resolvedTo.kind,
+          stopIndices: data.resolvedTo.stopIndices,
         });
         setToText(data.resolvedTo.name);
       }
@@ -363,8 +384,11 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
         setRouteResp(data.route);
         if (data.route.options.length > 0) {
           onSelectRoute(data.route.options[0]);
+          setMobileFormFolded(true);
+          setMobileSheetExpanded(false);
         } else {
           onSelectRoute(null);
+          setMobileFormFolded(false);
         }
       }
       if (data.summary) {
@@ -389,6 +413,8 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     setToEndpoint(null);
     setFromText('');
     setToText('');
+    setMobileFormFolded(false);
+    setMobileSheetExpanded(false);
     onSetPickMapMode(null);
     onSelectRoute(null);
   };
@@ -417,8 +443,46 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     );
   }
 
+  const hasMobileFold = Boolean(mobileFormFolded && routeResp && routeResp.options.length > 0);
+  const mobileBarTitle =
+    fromEndpoint && toEndpoint
+      ? `${fromEndpoint.label} → ${toEndpoint.label}`
+      : askText.trim() || 'Route';
+
   return (
-    <section className="planner-panel" aria-label="Trip planner and vehicle search">
+    <section
+      className={`planner-panel${hasMobileFold ? ' is-mobile-folded' : ''}${
+        hasMobileFold && mobileSheetExpanded ? ' is-sheet-expanded' : ''
+      }`}
+      aria-label="Trip planner and vehicle search"
+    >
+      {hasMobileFold && (
+        <div className="planner-mobile-bar">
+          <span className="planner-mobile-route">{mobileBarTitle}</span>
+          <button
+            type="button"
+            className="planner-mini-btn"
+            onClick={() => {
+              setMobileFormFolded(false);
+              setMobileSheetExpanded(false);
+            }}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className="panel-close planner-mobile-close"
+            onClick={() => {
+              onSetPickMapMode(null);
+              onToggleOpen(false);
+            }}
+            aria-label="Close directions"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       <div className="planner-head">
         <span className="planner-title">Directions &amp; search</span>
         <button
@@ -434,6 +498,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
         </button>
       </div>
 
+      <div className="planner-form-body">
       {/* Unified plain-language + vehicle search box */}
       <form className="planner-ask-form" onSubmit={handleAskSubmit}>
         <input
@@ -644,10 +709,58 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
           {routeResp.nextDepartureText ? ` Next departure: ${routeResp.nextDepartureText} IST.` : ''}
         </div>
       )}
+      </div>
 
       {/* Up to 4 distinct Pareto-optimal route options */}
       {routeResp && routeResp.options.length > 0 && (
-        <div className="planner-options">
+        <div className="planner-results-sheet">
+          <button
+            type="button"
+            className="planner-sheet-handle"
+            aria-expanded={mobileSheetExpanded}
+            onClick={() => setMobileSheetExpanded((v) => !v)}
+            onTouchStart={(e) => {
+              touchStartYRef.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startY = touchStartYRef.current;
+              touchStartYRef.current = null;
+              const endY = e.changedTouches[0]?.clientY;
+              if (startY === null || endY === undefined) return;
+              const dy = endY - startY;
+              if (dy < -24) setMobileSheetExpanded(true);
+              else if (dy > 24) setMobileSheetExpanded(false);
+            }}
+          >
+            <span className="planner-sheet-grip" aria-hidden="true" />
+            <span className="planner-sheet-label">
+              {mobileSheetExpanded
+                ? 'Hide details · Map view'
+                : `Details · ${routeResp.options.length} ${routeResp.options.length === 1 ? 'option' : 'options'}`}
+            </span>
+          </button>
+
+          {routeResp.options.length > 1 && (
+            <div className="planner-mobile-tabs" role="tablist" aria-label="Route choices">
+              {routeResp.options.map((opt) => {
+                const isSelected = activeRoute?.id === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`planner-mobile-tab${isSelected ? ' is-selected' : ''}`}
+                    onClick={() => onSelectRoute(opt)}
+                  >
+                    {opt.tag} · {formatDuration(opt.totalDurationSec)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="planner-options">
           {routeResp.options.map((opt) => {
             const isSelected = activeRoute?.id === opt.id;
             return (
@@ -745,6 +858,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
               </div>
             );
           })}
+          </div>
         </div>
       )}
     </section>

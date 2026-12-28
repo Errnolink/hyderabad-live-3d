@@ -79,6 +79,7 @@ interface PassConfig {
   egressWalkM: number;
   transferPenaltySec: number;
   walkPenaltyMult: number;
+  busTimeMult?: number;
   allowBus: boolean;
   allowMetro: boolean;
   allowMmts: boolean;
@@ -522,10 +523,12 @@ export class TransitRouter {
   private roundArr: Float64Array[] = [];
   private roundScore: Float64Array[] = [];
   private roundWalkPen: Float64Array[] = [];
+  private roundModePen: Float64Array[] = [];
   private roundFromMode: Int8Array[] = [];
   private roundParent: Array<Array<ParentStep | null>> = [];
   private roundTransitArr!: Float64Array;
   private roundTransitWalkPen!: Float64Array;
+  private roundTransitModePen!: Float64Array;
   private roundTransitImprovedStamp!: Int32Array;
   private bestScore!: Float64Array;
   private marked!: Uint8Array;
@@ -616,10 +619,12 @@ export class TransitRouter {
     this.roundArr = Array.from({ length: MAX_ROUNDS + 1 }, () => new Float64Array(this.stopCount));
     this.roundScore = Array.from({ length: MAX_ROUNDS + 1 }, () => new Float64Array(this.stopCount));
     this.roundWalkPen = Array.from({ length: MAX_ROUNDS + 1 }, () => new Float64Array(this.stopCount));
+    this.roundModePen = Array.from({ length: MAX_ROUNDS + 1 }, () => new Float64Array(this.stopCount));
     this.roundFromMode = Array.from({ length: MAX_ROUNDS + 1 }, () => new Int8Array(this.stopCount));
     this.roundParent = Array.from({ length: MAX_ROUNDS + 1 }, () => new Array<ParentStep | null>(this.stopCount));
     this.roundTransitArr = new Float64Array(this.stopCount);
     this.roundTransitWalkPen = new Float64Array(this.stopCount);
+    this.roundTransitModePen = new Float64Array(this.stopCount);
     this.roundTransitImprovedStamp = new Int32Array(this.stopCount);
     this.bestScore = new Float64Array(this.stopCount);
     this.marked = new Uint8Array(this.stopCount);
@@ -732,6 +737,74 @@ export class TransitRouter {
     return [];
   }
 
+  private collectEndpointStops(
+    ep: RouteEndpoint,
+    radiusM: number,
+    fallbackRadiusM: number,
+    fallbackCount: number,
+    allowBus: boolean,
+    allowMetro: boolean,
+    allowMmts: boolean,
+  ): Array<{ stopIdx: number; distM: number }> {
+    const merged = new Map<number, number>();
+    const mergeStop = (stopIdx: number, distM: number) => {
+      const prev = merged.get(stopIdx);
+      if (prev === undefined || distM < prev) {
+        merged.set(stopIdx, distM);
+      }
+    };
+
+    const nearMain = this.findNearbyStops(
+      ep.lng,
+      ep.lat,
+      radiusM,
+      fallbackRadiusM,
+      fallbackCount,
+      allowBus,
+      allowMetro,
+      allowMmts,
+    );
+    for (const item of nearMain) mergeStop(item.stopIdx, item.distM);
+
+    if (ep.stopIndices && ep.stopIndices.length > 0) {
+      for (const sIdx of ep.stopIndices) {
+        if (sIdx < 0 || sIdx >= this.stopCount) continue;
+        const m = this.stopMode[sIdx];
+        if ((m === 0 && allowBus) || (m === 1 && allowMetro) || (m === 2 && allowMmts)) {
+          mergeStop(sIdx, 0);
+        }
+        // Also collect stops around each unified hub member (e.g. both HITEC City Metro and MMTS)
+        if (ep.stopIndices.length > 1) {
+          const nearHub = this.findNearbyStops(
+            this.stopLng[sIdx],
+            this.stopLat[sIdx],
+            Math.min(radiusM, 650),
+            0,
+            0,
+            allowBus,
+            allowMetro,
+            allowMmts,
+          );
+          for (const item of nearHub) mergeStop(item.stopIdx, item.distM);
+        }
+      }
+    }
+
+    const all = Array.from(merged.entries()).map(([stopIdx, distM]) => ({ stopIdx, distM }));
+    all.sort((a, b) => a.distM - b.distM);
+    if (all.length <= 34) return all;
+
+    const kept: Array<{ stopIdx: number; distM: number }> = [];
+    for (const item of all) {
+      const m = this.stopMode[item.stopIdx];
+      if (item.distM === 0 || m === 1 || m === 2 || kept.length < 26) {
+        kept.push(item);
+      }
+      if (kept.length >= 38) break;
+    }
+    return kept;
+  }
+
   private runRaptorPass(
     from: RouteEndpoint,
     to: RouteEndpoint,
@@ -739,9 +812,8 @@ export class TransitRouter {
     dayOfWeek: number,
     pass: PassConfig,
   ): CandidatePath[] {
-    const seeds = this.findNearbyStops(
-      from.lng,
-      from.lat,
+    const seeds = this.collectEndpointStops(
+      from,
       pass.accessWalkM,
       pass.name === 'least_walking' ? 1200 : 2000,
       3,
@@ -749,9 +821,8 @@ export class TransitRouter {
       pass.allowMetro,
       pass.allowMmts,
     );
-    const targets = this.findNearbyStops(
-      to.lng,
-      to.lat,
+    const targets = this.collectEndpointStops(
+      to,
       pass.egressWalkM,
       pass.name === 'least_walking' ? 1200 : 2000,
       3,
@@ -790,6 +861,7 @@ export class TransitRouter {
       this.roundArr[r].fill(INF);
       this.roundScore[r].fill(INF);
       this.roundWalkPen[r].fill(0);
+      this.roundModePen[r].fill(0);
       this.roundFromMode[r].fill(-1);
       this.roundParent[r].fill(null);
     }
@@ -809,6 +881,7 @@ export class TransitRouter {
         this.roundArr[0][s] = arrSec;
         this.roundScore[0][s] = score;
         this.roundWalkPen[0][s] = walkPen;
+        this.roundModePen[0][s] = 0;
         this.roundFromMode[0][s] = -1;
         this.roundParent[0][s] = null;
         if (this.marked[s] === 0) {
@@ -820,18 +893,20 @@ export class TransitRouter {
 
     let bestTargetScore = INF;
     const transitImproved: number[] = [];
+    const busTimeMult = pass.busTimeMult ?? 1.0;
 
     for (let r = 1; r <= MAX_ROUNDS; r++) {
       if (markedCount === 0) break;
 
       const prevArr = this.roundArr[r - 1];
-      const prevScore = this.roundScore[r - 1];
       const prevWalkPen = this.roundWalkPen[r - 1];
+      const prevModePen = this.roundModePen[r - 1];
       const prevFromMode = this.roundFromMode[r - 1];
 
       const curArr = this.roundArr[r];
       const curScore = this.roundScore[r];
       const curWalkPen = this.roundWalkPen[r];
+      const curModePen = this.roundModePen[r];
       const curFromMode = this.roundFromMode[r];
       const curParent = this.roundParent[r];
 
@@ -882,6 +957,7 @@ export class TransitRouter {
         let curBoardStop = -1;
         let curBoardDep = 0;
         let curTripWalkPen = 0;
+        let curTripModePen = 0;
 
         for (let k = 0; k < nStops; k++) {
           const s = stopIdxs[k];
@@ -889,9 +965,25 @@ export class TransitRouter {
           // 1. If currently on a trip, try improving arrival at stop s
           if (curTrip >= 0 && k > curBoardK) {
             const arr = starts[curTrip] + arrOff[k];
-            if (arr <= maxAllowedArrSec) {
+            let mmtsTooFast = false;
+            if (pMode === 2) {
+              const legDistM = haversineM(
+                this.stopLng[curBoardStop],
+                this.stopLat[curBoardStop],
+                this.stopLng[s],
+                this.stopLat[s],
+              );
+              const legDt = arr - curBoardDep;
+              if (legDistM > 500 && (legDt <= 0 || legDistM / legDt > 70 / 3.6)) {
+                mmtsTooFast = true;
+              }
+            }
+            if (!mmtsTooFast && arr <= maxAllowedArrSec) {
               const transferPenalty = r > 1 ? (r - 1) * pass.transferPenaltySec : 0;
-              const score = arr + curTripWalkPen + transferPenalty;
+              const legModePen =
+                pMode === 0 && busTimeMult > 1.0 ? Math.max(0, arr - curBoardDep) * (busTimeMult - 1.0) : 0;
+              const modePen = curTripModePen + legModePen;
+              const score = arr + curTripWalkPen + modePen + transferPenalty;
               const targetEgress = targetMap.get(s);
               const pruningLimit =
                 targetEgress !== undefined
@@ -903,6 +995,7 @@ export class TransitRouter {
                 curArr[s] = arr;
                 curScore[s] = score;
                 curWalkPen[s] = curTripWalkPen;
+                curModePen[s] = modePen;
                 curFromMode[s] = pMode;
                 curParent[s] = {
                   isWalk: false,
@@ -923,6 +1016,7 @@ export class TransitRouter {
                 }
                 this.roundTransitArr[s] = arr;
                 this.roundTransitWalkPen[s] = curTripWalkPen;
+                this.roundTransitModePen[s] = modePen;
                 if (this.roundTransitImprovedStamp[s] !== tStamp) {
                   this.roundTransitImprovedStamp[s] = tStamp;
                   transitImproved.push(s);
@@ -942,6 +1036,24 @@ export class TransitRouter {
           // 2. Can we board an earlier trip at stop s from round r-1?
           const pArr = prevArr[s];
           if (pArr < INF && k < nStops - 1) {
+            // Avoid re-boarding the same route immediately (including across a short walk transfer)
+            let samePrevRoute = false;
+            if (r > 1) {
+              let prevStep = this.roundParent[r - 1][s];
+              if (prevStep && prevStep.isWalk) {
+                prevStep = this.roundParent[prevStep.prevRound][prevStep.fromStopIdx];
+              }
+              if (prevStep && !prevStep.isWalk) {
+                const prevPat = this.patterns[prevStep.patIdx];
+                if (
+                  prevPat.mode === pMode &&
+                  (prevPat.routeId === pat.routeId || prevPat.routeName === pat.routeName)
+                ) {
+                  samePrevRoute = true;
+                }
+              }
+            }
+            if (samePrevRoute) continue;
             const fromM = prevFromMode[s];
             const buffer = r === 1 ? 0 : sameStopTransferBuffer(fromM, pMode);
             const minDep = pArr + buffer;
@@ -951,16 +1063,18 @@ export class TransitRouter {
                 const dep = starts[tIdx] + depOff[k];
                 if (dep <= maxAllowedArrSec) {
                   const wp = prevWalkPen[s];
+                  const mp = prevModePen[s];
                   const shouldBoard =
                     curTrip < 0 ||
                     tIdx < curTrip ||
-                    (tIdx === curTrip && wp < curTripWalkPen);
+                    (tIdx === curTrip && wp + mp < curTripWalkPen + curTripModePen);
                   if (shouldBoard) {
                     curTrip = tIdx;
                     curBoardK = k;
                     curBoardStop = s;
                     curBoardDep = dep;
                     curTripWalkPen = wp;
+                    curTripModePen = mp;
                   }
                 }
               }
@@ -977,6 +1091,7 @@ export class TransitRouter {
           const u = transitImproved[i];
           const uArr = this.roundTransitArr[u];
           const uWalkPen = this.roundTransitWalkPen[u];
+          const uModePen = this.roundTransitModePen[u];
           if (uArr >= INF) continue;
           const adj = this.transfers[u];
           if (!adj || adj.length === 0) continue;
@@ -1001,13 +1116,14 @@ export class TransitRouter {
 
             const newWalkPen = uWalkPen + physWalkSec * (pass.walkPenaltyMult - 1.0);
             const transferPenalty = (r - 1) * pass.transferPenaltySec;
-            const score = effectiveArr + newWalkPen + transferPenalty;
+            const score = effectiveArr + newWalkPen + uModePen + transferPenalty;
 
             if (score < this.bestScore[v] && score < bestTargetScore + pass.transferPenaltySec + 600) {
               this.bestScore[v] = score;
               curArr[v] = effectiveArr;
               curScore[v] = score;
               curWalkPen[v] = newWalkPen;
+              curModePen[v] = uModePen;
               curFromMode[v] = -1; // arrival via walk already includes transfer buffer
               curParent[v] = {
                 isWalk: true,
@@ -1112,19 +1228,51 @@ export class TransitRouter {
     const firstTransit = stepsRev[0];
     const lastTransit = stepsRev[stepsRev.length - 1];
 
-    // Strict timetable invariant check: every step starts >= previous step arrival (+ buffer)
-    for (let i = 1; i < stepsRev.length; i++) {
-      const prev = stepsRev[i - 1];
+    // Strict timetable & realism checks
+    let prevTransitPat: RoutingPattern | null = null;
+    let transitCount = 0;
+    for (let i = 0; i < stepsRev.length; i++) {
       const curr = stepsRev[i];
-      if (curr.isWalk) {
-        if (curr.depSec < prev.arrSec) return null;
-      } else if (prev.isWalk) {
-        if (curr.depSec < prev.arrSec) return null;
-      } else {
-        const pm = this.patterns[prev.patIdx].mode;
-        const cm = this.patterns[curr.patIdx].mode;
-        const buf = sameStopTransferBuffer(pm, cm);
-        if (curr.depSec < prev.arrSec + buf) return null;
+      if (!curr.isWalk) {
+        transitCount++;
+        const pat = this.patterns[curr.patIdx];
+        if (
+          prevTransitPat &&
+          prevTransitPat.mode === pat.mode &&
+          (prevTransitPat.routeId === pat.routeId || prevTransitPat.routeName === pat.routeName)
+        ) {
+          return null;
+        }
+        prevTransitPat = pat;
+      }
+      if (i > 0) {
+        const prev = stepsRev[i - 1];
+        if (curr.isWalk) {
+          if (curr.depSec < prev.arrSec) return null;
+        } else if (prev.isWalk) {
+          if (curr.depSec < prev.arrSec) return null;
+        } else {
+          const pm = this.patterns[prev.patIdx].mode;
+          const cm = this.patterns[curr.patIdx].mode;
+          const buf = sameStopTransferBuffer(pm, cm);
+          if (curr.depSec < prev.arrSec + buf) return null;
+        }
+      }
+    }
+    if (transitCount >= 2) {
+      const minBusHopM = transitCount >= 3 ? 600 : 250;
+      for (const curr of stepsRev) {
+        if (curr.isWalk) continue;
+        const pat = this.patterns[curr.patIdx];
+        if (pat.mode === 0) {
+          const d = haversineM(
+            this.stopLng[curr.fromStopIdx],
+            this.stopLat[curr.fromStopIdx],
+            this.stopLng[curr.toStopIdx],
+            this.stopLat[curr.toStopIdx],
+          );
+          if (d < minBusHopM) return null;
+        }
       }
     }
 
@@ -1611,7 +1759,7 @@ export class TransitRouter {
         name: 'least_walking',
         accessWalkM: 420,
         egressWalkM: 420,
-        transferPenaltySec: 120,
+        transferPenaltySec: 300,
         walkPenaltyMult: 2.8,
         allowBus: true,
         allowMetro: true,
@@ -1624,6 +1772,17 @@ export class TransitRouter {
         transferPenaltySec: 120,
         walkPenaltyMult: 1.0,
         allowBus: false,
+        allowMetro: true,
+        allowMmts: true,
+      },
+      {
+        name: 'rail_plus_feeder',
+        accessWalkM: 1000,
+        egressWalkM: 1000,
+        transferPenaltySec: 60,
+        walkPenaltyMult: 1.0,
+        busTimeMult: 1.55,
+        allowBus: true,
         allowMetro: true,
         allowMmts: true,
       },
@@ -1732,14 +1891,16 @@ export class TransitRouter {
     const pool = sane.length > 0 ? sane : pareto;
 
     // 4. Sort according to preference
-    pool.sort((a, b) => {
+    const comparePref = (a: CandidatePath, b: CandidatePath): number => {
       if (preference === 'fewest_changes') {
         if (a.transfers !== b.transfers) return a.transfers - b.transfers;
-        return a.totalDurationSec - b.totalDurationSec;
+        if (a.totalDurationSec !== b.totalDurationSec) return a.totalDurationSec - b.totalDurationSec;
+        return a.walkMeters - b.walkMeters;
       }
       if (preference === 'least_walking') {
-        if (Math.abs(a.walkMeters - b.walkMeters) > 40) return a.walkMeters - b.walkMeters;
-        return a.totalDurationSec - b.totalDurationSec;
+        if (a.walkMeters !== b.walkMeters) return a.walkMeters - b.walkMeters;
+        if (a.totalDurationSec !== b.totalDurationSec) return a.totalDurationSec - b.totalDurationSec;
+        return a.transfers - b.transfers;
       }
       if (preference === 'fastest') {
         return isArriveBy
@@ -1747,15 +1908,55 @@ export class TransitRouter {
           : a.arrSec - b.arrSec || a.totalDurationSec - b.totalDurationSec;
       }
       // balanced
-      const scoreA = a.totalDurationSec + a.transfers * 240 + a.walkMeters * 0.4;
-      const scoreB = b.totalDurationSec + b.transfers * 240 + b.walkMeters * 0.4;
+      const scoreA = a.totalDurationSec + a.transfers * 220 + a.walkMeters * 0.4;
+      const scoreB = b.totalDurationSec + b.transfers * 220 + b.walkMeters * 0.4;
       return scoreA - scoreB;
-    });
+    };
+    pool.sort(comparePref);
 
     // Pick up to 4 truly distinct options
     const picked: CandidatePath[] = pool.slice(0, 4);
 
-    // Compute honest tags
+    // Keep at least one reasonable Metro option (and rail option) if available and not drastically slower
+    const usesMetro = (c: CandidatePath) =>
+      c.steps.some((s) => !s.isWalk && this.patterns[s.patIdx].mode === 1);
+    const usesRail = (c: CandidatePath) =>
+      c.steps.some((s) => !s.isWalk && (this.patterns[s.patIdx].mode === 1 || this.patterns[s.patIdx].mode === 2));
+    const maxRailDur = Math.min(fastestDur * 1.5 + 900, fastestDur + 1800);
+    if (!picked.some(usesMetro)) {
+      const metroCand =
+        pool.filter((c) => usesMetro(c) && c.totalDurationSec <= maxRailDur).sort(comparePref)[0] ??
+        deduped.filter((c) => usesMetro(c) && c.totalDurationSec <= maxRailDur).sort(comparePref)[0];
+      if (metroCand) {
+        if (picked.length < 4) {
+          picked.push(metroCand);
+        } else if (picked.length > 1) {
+          // Prefer replacing the last bus-only option (keep option 0 and any MMTS option if possible)
+          let replaceIdx = picked.length - 1;
+          for (let idx = picked.length - 1; idx >= 1; idx--) {
+            if (!usesRail(picked[idx])) {
+              replaceIdx = idx;
+              break;
+            }
+          }
+          picked[replaceIdx] = metroCand;
+        }
+      }
+    }
+    if (!picked.some(usesRail)) {
+      const railCand =
+        pool.filter((c) => usesRail(c) && c.totalDurationSec <= maxRailDur).sort(comparePref)[0] ??
+        deduped.filter((c) => usesRail(c) && c.totalDurationSec <= maxRailDur).sort(comparePref)[0];
+      if (railCand) {
+        if (picked.length < 4) {
+          picked.push(railCand);
+        } else if (picked.length > 1) {
+          picked[picked.length - 1] = railCand;
+        }
+      }
+    }
+
+    // Compute honest tags (honoring user's preference FIRST on option 0)
     const minArr = Math.min(...picked.map((c) => c.arrSec));
     const maxDep = Math.max(...picked.map((c) => c.depSec));
     const minDur = Math.min(...picked.map((c) => c.totalDurationSec));
@@ -1772,7 +1973,13 @@ export class TransitRouter {
         ? c.depSec === maxDep || c.totalDurationSec === minDur
         : c.arrSec === minArr || c.totalDurationSec === minDur;
 
-      if (c.transfers === 0 && !usedTags.has('Direct') && (picked.length === 1 || !isFastest || picked.some((x) => x.transfers > 0))) {
+      if (i === 0 && preference === 'least_walking' && c.walkMeters === minWalk) {
+        tag = 'Least walking';
+      } else if (i === 0 && preference === 'fewest_changes' && c.transfers === minTransfers) {
+        tag = c.transfers === 0 ? 'Direct' : 'Fewest changes';
+      } else if (i === 0 && preference === 'fastest' && isFastest) {
+        tag = 'Fastest';
+      } else if (c.transfers === 0 && !usedTags.has('Direct') && (picked.length === 1 || !isFastest || picked.some((x) => x.transfers > 0))) {
         tag = isFastest && preference === 'fastest' && !usedTags.has('Fastest') ? 'Fastest' : 'Direct';
       } else if (isFastest && !usedTags.has('Fastest')) {
         tag = 'Fastest';
@@ -1810,8 +2017,9 @@ export class TransitRouter {
     to: RouteEndpoint,
     arriveBySec: number,
     dayOfWeek: number,
+    _preference: RoutePreference,
   ): CandidatePath[] {
-    // Run fast probes backwards from requested arrival time (keep latency well under 500ms)
+    // Run fast probes backwards from requested arrival time
     const fastPass: PassConfig = {
       name: 'arrive_probe',
       accessWalkM: 900,
@@ -1847,6 +2055,43 @@ export class TransitRouter {
     for (const c of refined) {
       if (c.arrSec <= arriveBySec) {
         allValid.push(c);
+      }
+    }
+
+    // Also probe slightly earlier departures for rail+feeder / low-walking / fewest-changes options
+    const extraPasses: PassConfig[] = [
+      {
+        name: 'least_walking',
+        accessWalkM: 420,
+        egressWalkM: 420,
+        transferPenaltySec: 300,
+        walkPenaltyMult: 2.8,
+        allowBus: true,
+        allowMetro: true,
+        allowMmts: true,
+      },
+      {
+        name: 'rail_plus_feeder',
+        accessWalkM: 1000,
+        egressWalkM: 1000,
+        transferPenaltySec: 60,
+        walkPenaltyMult: 1.0,
+        busTimeMult: 1.55,
+        allowBus: true,
+        allowMetro: true,
+        allowMmts: true,
+      },
+    ];
+    for (const backSec of [1200, 2400]) {
+      const earlierAnchor = Math.max(0, bestDepSec - backSec);
+      if (earlierAnchor === fullAnchor) continue;
+      for (const p of extraPasses) {
+        const res = this.runRaptorPass(from, to, earlierAnchor, dayOfWeek, p);
+        for (const c of res) {
+          if (c.arrSec <= arriveBySec) {
+            allValid.push(c);
+          }
+        }
       }
     }
 
@@ -1889,7 +2134,7 @@ export class TransitRouter {
 
     let options: RouteOption[];
     if (timeMode === 'arriveBy') {
-      const cands = this.findArriveByCandidates(from, to, requestedSec, dayOfWeek);
+      const cands = this.findArriveByCandidates(from, to, requestedSec, dayOfWeek, preference);
       options = this.pruneAndTagCandidates(cands, preference, true, from, to);
     } else {
       const cands = this.collectCandidatesForDepartAt(from, to, requestedSec, dayOfWeek);

@@ -170,6 +170,7 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const [liveBusLegIds, setLiveBusLegIds] = useState<Set<number>>(new Set());
+  const [hasMobileRouteSheet, setHasMobileRouteSheet] = useState(false);
   const pickNonceRef = useRef(0);
   const activeRouteRef = useRef<RouteOption | null>(null);
 
@@ -739,12 +740,13 @@ export default function App() {
       const ids = new Set<number>();
       if (busSimRef.current) {
         route.legs.forEach((leg, idx) => {
-          if (leg.mode === 'bus' && leg.routeName) {
+          if (leg.mode === 'bus' && (leg.routeName || leg.routeId)) {
             const hit = busSimRef.current!.findLiveBusNearStop(
-              leg.routeName,
+              leg.routeName || '',
               leg.from.lng,
               leg.from.lat,
-              1600
+              1600,
+              leg.routeId
             );
             if (hit) ids.add(idx);
           }
@@ -842,6 +844,7 @@ export default function App() {
             liveBusLegIds={liveBusLegIds}
             onSearchVehicles={handleSearchVehicles}
             onSelectVehicleMatch={handleSelectVehicleMatch}
+            onRouteResultsChange={setHasMobileRouteSheet}
           />
         </Suspense>
       )}
@@ -866,7 +869,7 @@ export default function App() {
         busFeedError={busFeedError}
         busFeedAgeSec={busFeedAgeSec}
         busFeedLoading={busFeedLoading}
-        hasSelection={hasSelection}
+        hasSelection={hasSelection || (plannerOpen && hasMobileRouteSheet)}
       />
 
       {selection?.type === 'vehicle' && selectedVehicle && (

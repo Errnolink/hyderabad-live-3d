@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10,12 +11,49 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 
 const RAW_ROOT = process.env.HYD_GTFS_DIR || path.join(os.tmpdir(), 'hyd-transit');
 const METRO_RAW = path.join(RAW_ROOT, 'metro');
-const BUS_RAW = path.join(RAW_ROOT, 'bus');
 const PUBLIC_DATA = path.join(REPO_ROOT, 'public', 'data');
 const OUT_DIR = path.join(REPO_ROOT, 'data');
 
 const ROUTING_OUT = path.join(OUT_DIR, 'routing.json.gz');
 const PLACES_OUT = path.join(OUT_DIR, 'places.json');
+
+const HYD_BBOX = { minLat: 17.15, maxLat: 17.65, minLng: 78.15, maxLng: 78.75 };
+const MAX_BUS_SPEED_MPS = 70 / 3.6;
+
+function resolveTgsrtcDir(rawRoot) {
+  const extracted = path.join(rawRoot, 'tgsrtc');
+  if (fs.existsSync(path.join(extracted, 'stop_times.txt'))) {
+    return extracted;
+  }
+  const zipCandidates = [path.join(rawRoot, 'tgsrtc.zip'), path.join(rawRoot, 'tg.zip')];
+  const zipPath = zipCandidates.find((p) => fs.existsSync(p));
+  if (!zipPath) {
+    throw new Error(`Could not find tgsrtc GTFS folder or tgsrtc.zip/tg.zip in ${rawRoot}`);
+  }
+  const zipStat = fs.statSync(zipPath);
+  const tmpDir = path.join(os.tmpdir(), 'hyd-tgsrtc-gtfs');
+  const stampPath = path.join(tmpDir, '.zip-stamp.json');
+  const needExtract = (() => {
+    if (!fs.existsSync(path.join(tmpDir, 'stop_times.txt')) || !fs.existsSync(stampPath)) return true;
+    try {
+      const prev = JSON.parse(fs.readFileSync(stampPath, 'utf8'));
+      return prev.size !== zipStat.size || prev.mtimeMs !== zipStat.mtimeMs || prev.zipPath !== zipPath;
+    } catch {
+      return true;
+    }
+  })();
+  if (needExtract) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.mkdirSync(tmpDir, { recursive: true });
+    console.log(`Extracting ${path.basename(zipPath)} to ${tmpDir}...`);
+    execFileSync('tar', ['-xf', zipPath, '-C', tmpDir]);
+    fs.writeFileSync(
+      stampPath,
+      JSON.stringify({ zipPath, size: zipStat.size, mtimeMs: zipStat.mtimeMs })
+    );
+  }
+  return tmpDir;
+}
 
 const EARTH_R = 6371000;
 const DEG_TO_RAD = Math.PI / 180;
@@ -357,8 +395,7 @@ const CURATED_PLACES = [
   { id: 'lm:cbs', name: 'Central Bus Station (CBS)', nameTe: 'సెంట్రల్ బస్ స్టేషన్', kind: 'landmark', lat: 17.37920, lng: 78.48100, sub: 'Transport Hub · Afzalgunj', aliases: ['cbs', 'gowliguda', 'afzalgunj bus stand'] },
   { id: 'lm:cyber_towers', name: 'Cyber Towers', nameTe: 'సైబర్ టవర్స్', kind: 'landmark', lat: 17.45040, lng: 78.38090, sub: 'Landmark · HITEC City', aliases: ['hitec', 'hitech city', 'hi tech city'] },
 
-  // Key areas / neighborhoods
-  { id: 'area:hitec_city', name: 'HITEC City', nameTe: 'హైటెక్ సిటీ', kind: 'area', lat: 17.44741, lng: 78.37623, sub: 'IT Hub · Area', aliases: ['hitec', 'hitech', 'hitech city', 'hi-tech city', 'hi tech city', 'cyberabad'] },
+  // Key areas / neighborhoods (shared Metro+MMTS hubs like HITEC City, Begumpet, Nampally use their unified station entry)
   { id: 'area:gachibowli', name: 'Gachibowli', nameTe: 'గచ్చిబౌలి', kind: 'area', lat: 17.44008, lng: 78.34892, sub: 'Area · West Hyderabad', aliases: ['gachibowly'] },
   { id: 'area:financial_district', name: 'Financial District', nameTe: 'ఫైనాన్షియల్ డిస్ట్రిక్ట్', kind: 'area', lat: 17.41960, lng: 78.34080, sub: 'Area · Nanakramguda', aliases: ['nanakramguda', 'waverock', 'fd'] },
   { id: 'area:banjara_hills', name: 'Banjara Hills', nameTe: 'బంజారా హిల్స్', kind: 'area', lat: 17.41562, lng: 78.43470, sub: 'Area · Central Hyderabad', aliases: ['banjara', 'road no 12', 'road no 1'] },
@@ -391,13 +428,11 @@ const CURATED_PLACES = [
   { id: 'area:shamirpet', name: 'Shamirpet', nameTe: 'శామీర్‌పేట్', kind: 'area', lat: 17.59600, lng: 78.57160, sub: 'Area · North Outskirts', aliases: ['genome valley'] },
   { id: 'area:madhapur_area', name: 'Madhapur', nameTe: 'మాదాపూర్', kind: 'area', lat: 17.44829, lng: 78.39149, sub: 'Area · Cyberabad', aliases: ['ayyappa society', 'kavuri hills'] },
   { id: 'area:punjagutta_area', name: 'Panjagutta', nameTe: 'పంజాగుట్ట', kind: 'area', lat: 17.42650, lng: 78.45130, sub: 'Area · Central Hyderabad', aliases: ['punjagutta', 'nagarjuna circle'] },
-  { id: 'area:begumpet_area', name: 'Begumpet', nameTe: 'బేగంపేట', kind: 'area', lat: 17.44470, lng: 78.46640, sub: 'Area · Central Hyderabad', aliases: ['old airport', 'greenlands'] },
-  { id: 'area:secunderabad_area', name: 'Secunderabad', nameTe: 'సికింద్రాబాద్', kind: 'area', lat: 17.43993, lng: 78.49827, sub: 'Area · Twin City', aliases: ['secbad', 'clock tower', 'paradise'] },
+  { id: 'area:secunderabad_area', name: 'Secunderabad', nameTe: 'సికింద్రాబాద్', kind: 'area', lat: 17.43993, lng: 78.49827, sub: 'Metro & MMTS Hub · Twin City', aliases: ['secbad', 'clock tower', 'paradise', 'secunderabad junction', 'sc'] },
   { id: 'area:uppal_area', name: 'Uppal', nameTe: 'ఉప్పల్', kind: 'area', lat: 17.40580, lng: 78.55910, sub: 'Area · East Hyderabad', aliases: ['uppal ring road'] },
   { id: 'area:kukatpally_area', name: 'Kukatpally', nameTe: 'కూకట్‌పల్లి', kind: 'area', lat: 17.48490, lng: 78.41380, sub: 'Area · North-West', aliases: ['kphb', 'kp'] },
   { id: 'area:lb_nagar_area', name: 'LB Nagar', nameTe: 'ఎల్బీ నగర్', kind: 'area', lat: 17.34570, lng: 78.55220, sub: 'Area · South-East', aliases: ['l b nagar', 'sagar ring road'] },
   { id: 'area:dilsukhnagar_area', name: 'Dilsukhnagar', nameTe: 'దిల్‌సుఖ్‌నగర్', kind: 'area', lat: 17.36880, lng: 78.52470, sub: 'Area · South-East', aliases: ['dsnr', 'kothapet'] },
-  { id: 'area:nampally_area', name: 'Nampally', nameTe: 'నాంపల్లి', kind: 'area', lat: 17.39100, lng: 78.46700, sub: 'Area · Central Hyderabad', aliases: ['exhibition grounds', 'numaish'] },
   { id: 'area:lingampalli_area', name: 'Lingampalli', nameTe: 'లింగంపల్లి', kind: 'area', lat: 17.48760, lng: 78.31680, sub: 'Area · West Hyderabad', aliases: ['lingampally', 'serilingampally'] },
   { id: 'area:miyapur_area', name: 'Miyapur', nameTe: 'మియాపూర్', kind: 'area', lat: 17.49680, lng: 78.35480, sub: 'Area · North-West', aliases: ['miyapur x roads', 'allwyn'] },
 ];
@@ -624,44 +659,56 @@ function buildAll() {
   const mmtsPatternCount = mmtsPatMap.size;
 
   // -------------------------------------------------------------------------
-  // 3. BUS (mode = 0) from RAW_ROOT/bus
+  // 3. BUS (mode = 0) from tgsrtc.zip (September 2026 statewide TGSRTC GTFS)
   // -------------------------------------------------------------------------
-  const busRoutesRows = parseCsv(path.join(BUS_RAW, 'routes.txt'));
-  const busStopsRows = parseCsv(path.join(BUS_RAW, 'stops.txt'));
-  const busTripsRows = parseCsv(path.join(BUS_RAW, 'trips.txt'));
+  const busRawDir = resolveTgsrtcDir(RAW_ROOT);
+  const busRoutesRows = parseCsv(path.join(busRawDir, 'routes.txt'));
+  const busStopsRows = parseCsv(path.join(busRawDir, 'stops.txt'));
+  const busTripsRows = parseCsv(path.join(busRawDir, 'trips.txt'));
+  const busCalPath = path.join(busRawDir, 'calendar.txt');
+  const busServiceMask = new Map();
+  if (fs.existsSync(busCalPath)) {
+    for (const c of parseCsv(busCalPath)) {
+      const mask = [c.monday, c.tuesday, c.wednesday, c.thursday, c.friday, c.saturday, c.sunday]
+        .map((v) => (v === '1' ? '1' : '0'))
+        .join('');
+      busServiceMask.set(c.service_id, mask);
+    }
+  }
 
   const busRouteName = new Map();
   for (const r of busRoutesRows) {
     busRouteName.set(r.route_id, r.route_short_name || r.route_long_name || r.route_id);
   }
 
-  const busStopsList = [];
+  const busStopInfo = new Map(); // stop_id -> { id, name, lng, lat, inBox }
   for (const s of busStopsRows) {
     const lat = round(Number(s.stop_lat), 5);
     const lng = round(Number(s.stop_lon), 5);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-    const name = s.stop_name.trim();
-    const idx = stops.length;
-    stops.push([s.stop_id, 0, name, '', lng, lat]);
-    stopIdxByModeId.set(`0:${s.stop_id}`, idx);
-    busStopsList.push({ id: s.stop_id, name, lng, lat, idx });
+    const inBox =
+      lat >= HYD_BBOX.minLat &&
+      lat <= HYD_BBOX.maxLat &&
+      lng >= HYD_BBOX.minLng &&
+      lng <= HYD_BBOX.maxLng;
+    busStopInfo.set(s.stop_id, { id: s.stop_id, name: s.stop_name.trim(), lng, lat, inBox });
   }
-  const busStopCount = stops.length - metroStopCount - mmtsStopCount;
 
   const busTripMeta = new Map();
   for (const t of busTripsRows) {
     busTripMeta.set(t.trip_id, {
       routeId: t.route_id,
+      serviceId: t.service_id,
       shortName: t.trip_short_name || '',
     });
   }
 
-  // Fast streaming parse of 45 MB bus/stop_times.txt
+  // Fast streaming parse of statewide tgsrtc/stop_times.txt
   const busStopTimesByTrip = new Map();
-  iterateCsvFast(path.join(BUS_RAW, 'stop_times.txt'), (cols, m) => {
+  iterateCsvFast(path.join(busRawDir, 'stop_times.txt'), (cols, m) => {
     const tid = cols[m.trip_id];
-    const sIdx = stopIdxByModeId.get(`0:${cols[m.stop_id]}`);
-    if (sIdx === undefined) return;
+    const sid = cols[m.stop_id];
+    if (!busStopInfo.has(sid)) return;
     const seq = Number(cols[m.stop_sequence]);
     const arr = parseTimeSec(cols[m.arrival_time]);
     const dep = parseTimeSec(cols[m.departure_time]);
@@ -670,82 +717,138 @@ function buildAll() {
       list = [];
       busStopTimesByTrip.set(tid, list);
     }
-    list.push(seq, sIdx, arr, dep); // flat stride-4 for low memory & speed
+    list.push([seq, sid, arr, dep]);
   });
 
+  // Only allocate unified stops[] indices for Hyderabad bus stops referenced by kept trips
+  const busStopsList = [];
+  function ensureBusStopIdx(sid) {
+    const existing = stopIdxByModeId.get(`0:${sid}`);
+    if (existing !== undefined) return existing;
+    const info = busStopInfo.get(sid);
+    const idx = stops.length;
+    stops.push([info.id, 0, info.name, '', info.lng, info.lat]);
+    stopIdxByModeId.set(`0:${sid}`, idx);
+    busStopsList.push({ id: info.id, name: info.name, lng: info.lng, lat: info.lat, idx });
+    return idx;
+  }
+
   const busPatMap = new Map();
+  let busTripsInBbox = 0;
+  let busTripsDroppedHop = 0;
+  let busTripsDroppedPair = 0;
+  let busTripsDroppedMono = 0;
   let busTripCount = 0;
-  for (const [tid, flat] of busStopTimesByTrip) {
-    const n = flat.length >> 2;
-    if (n < 2) continue;
+  const keptBusRouteIds = new Set();
+
+  for (const [tid, rows] of busStopTimesByTrip) {
+    if (rows.length < 2) continue;
     const meta = busTripMeta.get(tid);
     if (!meta) continue;
 
-    // Sort by stop_sequence (only if out of order)
+    // Sort by stop_sequence
     let ordered = true;
-    for (let i = 4; i < flat.length; i += 4) {
-      if (flat[i] < flat[i - 4]) {
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i][0] < rows[i - 1][0]) {
         ordered = false;
         break;
       }
     }
-    let stopIdxs, arrOff, depOff, baseStart;
-    if (ordered) {
-      stopIdxs = new Array(n);
-      const rawArr = new Array(n);
-      const rawDep = new Array(n);
-      baseStart = flat[3];
-      for (let i = 0; i < n; i++) {
-        const o = i << 2;
-        stopIdxs[i] = flat[o + 1];
-        rawArr[i] = flat[o + 2] - baseStart;
-        rawDep[i] = flat[o + 3] - baseStart;
-      }
-      // Upstream Open Data Telangana bus.zip stop_times.txt double-accumulates offsets
-      // (prefix sum of prefix sums). Un-accumulate once: off[0] = 0, off[k] = raw[k] - raw[k-1].
-      arrOff = new Array(n);
-      depOff = new Array(n);
-      arrOff[0] = 0;
-      depOff[0] = 0;
-      for (let i = 1; i < n; i++) {
-        arrOff[i] = rawArr[i] - rawArr[i - 1];
-        depOff[i] = rawDep[i] - rawDep[i - 1];
-      }
-    } else {
-      const tuples = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const o = i << 2;
-        tuples[i] = [flat[o], flat[o + 1], flat[o + 2], flat[o + 3]];
-      }
-      tuples.sort((a, b) => a[0] - b[0]);
-      stopIdxs = new Array(n);
-      const rawArr = new Array(n);
-      const rawDep = new Array(n);
-      baseStart = tuples[0][3];
-      for (let i = 0; i < n; i++) {
-        stopIdxs[i] = tuples[i][1];
-        rawArr[i] = tuples[i][2] - baseStart;
-        rawDep[i] = tuples[i][3] - baseStart;
-      }
-      arrOff = new Array(n);
-      depOff = new Array(n);
-      arrOff[0] = 0;
-      depOff[0] = 0;
-      for (let i = 1; i < n; i++) {
-        arrOff[i] = rawArr[i] - rawArr[i - 1];
-        depOff[i] = rawDep[i] - rawDep[i - 1];
+    if (!ordered) rows.sort((a, b) => a[0] - b[0]);
+
+    // Keep longest contiguous run of stops inside greater Hyderabad bbox
+    let bestStart = -1;
+    let bestLen = 0;
+    let curStart = -1;
+    let curLen = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const info = busStopInfo.get(rows[i][1]);
+      if (info && info.inBox) {
+        if (curStart < 0) {
+          curStart = i;
+          curLen = 1;
+        } else {
+          curLen++;
+        }
+        if (curLen > bestLen) {
+          bestStart = curStart;
+          bestLen = curLen;
+        }
+      } else {
+        curStart = -1;
+        curLen = 0;
       }
     }
+    if (bestLen < 2) continue;
+    busTripsInBbox++;
 
-    // Verify un-accumulated offsets are non-decreasing
-    for (let i = 1; i < n; i++) {
-      if (arrOff[i] < arrOff[i - 1] || depOff[i] < depOff[i - 1]) {
-        throw new Error(`Bus trip ${tid} (route ${meta.routeId}) non-monotonic after un-accumulation at stop ${i}`);
+    const sub = rows.slice(bestStart, bestStart + bestLen);
+    const n = sub.length;
+
+    // Validate monotonic times + consecutive hops (>500m faster than 70 km/h or <=0s)
+    let badMono = false;
+    let badHop = false;
+    for (let i = 0; i < n; i++) {
+      if (sub[i][3] < sub[i][2]) {
+        badMono = true;
+        break;
+      }
+      if (i > 0) {
+        const dt = sub[i][2] - sub[i - 1][3];
+        if (dt < 0) {
+          badMono = true;
+          break;
+        }
+        const s1 = busStopInfo.get(sub[i - 1][1]);
+        const s2 = busStopInfo.get(sub[i][1]);
+        const distM = haversineM(s1.lat, s1.lng, s2.lat, s2.lng);
+        if (distM > 500 && (dt <= 0 || distM / dt > MAX_BUS_SPEED_MPS)) {
+          badHop = true;
+          break;
+        }
       }
     }
+    if (badMono) {
+      busTripsDroppedMono++;
+      continue;
+    }
+    if (badHop) {
+      busTripsDroppedHop++;
+      continue;
+    }
 
+    // Validate all sub-pairs (i < j) so no board->alight bus leg can exceed 70 km/h straight-line
+    let badPair = false;
+    for (let i = 0; i < n && !badPair; i++) {
+      const s1 = busStopInfo.get(sub[i][1]);
+      for (let j = i + 1; j < n; j++) {
+        const s2 = busStopInfo.get(sub[j][1]);
+        const distM = haversineM(s1.lat, s1.lng, s2.lat, s2.lng);
+        const dt = sub[j][2] - sub[i][3];
+        if (distM > 500 && (dt <= 0 || distM / dt > MAX_BUS_SPEED_MPS)) {
+          badPair = true;
+          break;
+        }
+      }
+    }
+    if (badPair) {
+      busTripsDroppedPair++;
+      continue;
+    }
+
+    const baseStart = sub[0][3];
+    const stopIdxs = new Array(n);
+    const arrOff = new Array(n);
+    const depOff = new Array(n);
+    for (let i = 0; i < n; i++) {
+      stopIdxs[i] = ensureBusStopIdx(sub[i][1]);
+      arrOff[i] = sub[i][2] - baseStart;
+      depOff[i] = sub[i][3] - baseStart;
+    }
+
+    const serviceMask = busServiceMask.get(meta.serviceId) || '1111111';
     const rId = meta.routeId;
-    const key = `${rId}|${stopIdxs.join(',')}|${depOff.join(',')}`;
+    const key = `${rId}|${serviceMask}|${stopIdxs.join(',')}|${arrOff.join(',')}|${depOff.join(',')}`;
     let pat = busPatMap.get(key);
     if (!pat) {
       const rName = busRouteName.get(rId) || rId;
@@ -756,7 +859,7 @@ function buildAll() {
         routeName: rName,
         lineColor: BUS_COLOR,
         headsign,
-        serviceMask: '1111111',
+        serviceMask,
         stopIdxs,
         arrOff,
         depOff,
@@ -768,9 +871,15 @@ function buildAll() {
       patterns.push(pat);
     }
     pat._trips.push([baseStart, tid]);
+    keptBusRouteIds.add(rId);
     busTripCount++;
   }
+  const busStopCount = busStopsList.length;
   const busPatternCount = busPatMap.size;
+  const busTripsDroppedTotal = busTripsDroppedMono + busTripsDroppedHop + busTripsDroppedPair;
+  console.log(
+    `Bus trips in Hyderabad bbox: ${busTripsInBbox}, dropped impossible (>70 km/h or <=0s on >500m hop): ${busTripsDroppedTotal} (mono=${busTripsDroppedMono}, hop=${busTripsDroppedHop}, subleg=${busTripsDroppedPair}), kept: ${busTripCount} (${keptBusRouteIds.size} routes)`
+  );
 
   // Sort every pattern's trips ascending by startSec and split into starts[] + tripIds[]
   for (const pat of patterns) {
@@ -918,25 +1027,111 @@ function buildAll() {
   fs.writeFileSync(ROUTING_OUT, gzBuf);
 
   // -------------------------------------------------------------------------
-  // 6. Build data/places.json (PlaceResult[])
+  // 6. Build data/places.json (PlaceResult[]) with unified Metro+MMTS hubs
   // -------------------------------------------------------------------------
+  const SHARED_RAIL_HUBS = [
+    {
+      metroId: 'hitec_city',
+      mmtsId: 'HTCY',
+      nameTe: 'హైటెక్ సిటీ',
+      extraAliases: ['హైటెక్ సిటి', 'hitec', 'hitech', 'hitec city', 'hitech city', 'hi tech city', 'hi-tech city', 'cyberabad'],
+      mmtsName: 'HITEC City MMTS',
+      mmtsAliases: ['htcy', 'hitec city mmts', 'hitech city mmts', 'hitex'],
+    },
+    {
+      metroId: 'begumpet',
+      mmtsId: 'BMT',
+      nameTe: 'బేగంపేట',
+      extraAliases: ['begumpet', 'bmt', 'old airport', 'greenlands'],
+      mmtsName: 'Begumpet MMTS',
+      mmtsAliases: ['bmt', 'begumpet mmts'],
+    },
+    {
+      metroId: 'bharat_nagar',
+      mmtsId: 'BTNR',
+      nameTe: 'భరత్‌నగర్',
+      extraAliases: ['bharat nagar', 'bharatnagar', 'btnr'],
+      mmtsName: 'Bharat Nagar MMTS',
+      mmtsAliases: ['btnr', 'bharat nagar mmts', 'bharatnagar mmts'],
+    },
+    {
+      metroId: 'khairatabad',
+      mmtsId: 'KQD',
+      nameTe: 'ఖైరతాబాద్',
+      extraAliases: ['khairatabad', 'kqd'],
+      mmtsName: 'Khairatabad MMTS',
+      mmtsAliases: ['kqd', 'khairatabad mmts'],
+    },
+    {
+      metroId: 'lakdi_ka_pul',
+      mmtsId: 'LKPL',
+      nameTe: 'లక్డీకాపూల్',
+      extraAliases: ['lakdi ka pul', 'lakdikapul', 'lkpl'],
+      mmtsName: 'Lakdi-ka-pul MMTS',
+      mmtsAliases: ['lkpl', 'lakdikapul mmts', 'lakdi ka pul mmts'],
+    },
+    {
+      metroId: 'malakpet',
+      mmtsId: 'MXT',
+      nameTe: 'మలక్‌పేట్',
+      extraAliases: ['malakpet', 'mxt'],
+      mmtsName: 'Malakpet MMTS',
+      mmtsAliases: ['mxt', 'malakpet mmts'],
+    },
+    {
+      metroId: 'nampally',
+      mmtsId: 'HYB',
+      nameTe: 'నాంపల్లి',
+      extraAliases: ['nampally', 'hyderabad deccan', 'hyderabad', 'hyb', 'exhibition grounds', 'numaish'],
+      mmtsName: 'Hyderabad Deccan (Nampally) MMTS',
+      mmtsAliases: ['hyb', 'hyderabad deccan', 'nampally mmts', 'hyderabad mmts'],
+    },
+  ];
+  const hubByMetroId = new Map(SHARED_RAIL_HUBS.map((h) => [h.metroId, h]));
+  const hubByMmtsId = new Map(SHARED_RAIL_HUBS.map((h) => [h.mmtsId, h]));
+  const mmtsIdxById = new Map(mmtsStations.map((st) => [st.id, st.idx]));
+  const secEastIdx = stopIdxByModeId.get('1:secunderabad_east');
+  const secWestIdx = stopIdxByModeId.get('1:secunderabad_west');
+  const secMmtsIdx = mmtsIdxById.get('SC');
+  const secAllStopIdxs = [secEastIdx, secWestIdx, secMmtsIdx].filter((x) => x !== undefined);
+
   const places = [];
   const seenPlaceIds = new Set();
 
-  // 6a. 57 Metro stations
+  // 6a. 57 Metro stations (with paired MMTS stopIndices on shared-name hubs)
   for (const st of metroStations.values()) {
+    const hub = hubByMetroId.get(st.id);
     const lineList = [...st.lines].sort().map((l) => METRO_LINE_NAME[l] || l).join(' · ');
-    const aliases = METRO_ALIASES[st.id] ? [...new Set(METRO_ALIASES[st.id])] : undefined;
+    const baseAliases = METRO_ALIASES[st.id] ? [...METRO_ALIASES[st.id]] : [];
+    if (hub) baseAliases.push(...hub.extraAliases);
+    if (st.id === 'secunderabad_east' || st.id === 'secunderabad_west') {
+      baseAliases.push('secunderabad metro');
+    }
+    const aliases = baseAliases.length > 0 ? [...new Set(baseAliases)] : undefined;
+    const stopIndices = [st.idx];
+    if (hub) {
+      const mIdx = mmtsIdxById.get(hub.mmtsId);
+      if (mIdx !== undefined && !stopIndices.includes(mIdx)) stopIndices.push(mIdx);
+    } else if (st.id === 'secunderabad_east' || st.id === 'secunderabad_west') {
+      for (const sIdx of secAllStopIdxs) {
+        if (!stopIndices.includes(sIdx)) stopIndices.push(sIdx);
+      }
+    }
+    const sub = hub
+      ? `${lineList ? `${lineList} · ` : ''}Metro & MMTS`
+      : lineList
+        ? `${lineList} · Metro station`
+        : 'Metro station';
     const item = {
       id: `metro:${st.id}`,
       name: st.name,
-      ...(st.nameTe ? { nameTe: st.nameTe } : {}),
+      ...(hub ? { nameTe: hub.nameTe } : st.nameTe ? { nameTe: st.nameTe } : {}),
       kind: 'metro',
       lng: st.lng,
       lat: st.lat,
-      sub: lineList ? `${lineList} · Metro station` : 'Metro station',
+      sub,
       ...(aliases ? { aliases } : {}),
-      stopIndices: [st.idx],
+      stopIndices,
     };
     places.push(item);
     seenPlaceIds.add(item.id);
@@ -944,19 +1139,29 @@ function buildAll() {
 
   // 6b. 54 MMTS stations
   for (const st of mmtsStations) {
+    const hub = hubByMmtsId.get(st.id);
     const codeLower = st.id.toLowerCase();
-    const baseAliases = MMTS_ALIASES[st.id] ? [...MMTS_ALIASES[st.id]] : [codeLower];
+    const isSecunderabad = st.id === 'SC';
+    const name = hub ? hub.mmtsName : isSecunderabad ? 'Secunderabad MMTS' : st.name;
+    const baseAliases = hub
+      ? [...hub.mmtsAliases]
+      : isSecunderabad
+        ? ['sc', 'secunderabad mmts', 'secunderabad junction']
+        : MMTS_ALIASES[st.id]
+          ? [...MMTS_ALIASES[st.id]]
+          : [codeLower];
     if (!baseAliases.includes(codeLower)) baseAliases.push(codeLower);
+    const stopIndices = isSecunderabad ? [...secAllStopIdxs] : [st.idx];
     const item = {
       id: `mmts:${st.id}`,
-      name: st.name,
+      name,
       ...(st.nameTe ? { nameTe: st.nameTe } : {}),
       kind: 'mmts',
       lng: st.lng,
       lat: st.lat,
       sub: `${st.id} · MMTS station`,
       aliases: [...new Set(baseAliases)],
-      stopIndices: [st.idx],
+      stopIndices,
     };
     places.push(item);
     seenPlaceIds.add(item.id);
@@ -965,6 +1170,7 @@ function buildAll() {
   // 6c. Curated landmarks & areas
   for (const cp of CURATED_PLACES) {
     if (seenPlaceIds.has(cp.id)) continue;
+    const extraStops = cp.id === 'area:secunderabad_area' && secAllStopIdxs.length > 0 ? secAllStopIdxs : undefined;
     places.push({
       id: cp.id,
       name: cp.name,
@@ -974,6 +1180,7 @@ function buildAll() {
       lat: round(cp.lat, 5),
       sub: cp.sub,
       ...(cp.aliases && cp.aliases.length > 0 ? { aliases: [...new Set(cp.aliases)] } : {}),
+      ...(extraStops ? { stopIndices: extraStops } : {}),
     });
     seenPlaceIds.add(cp.id);
   }

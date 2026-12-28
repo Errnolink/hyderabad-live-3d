@@ -466,6 +466,7 @@ export class GeminiAskService {
         lng: resolvedFrom.lng,
         lat: resolvedFrom.lat,
         kind: resolvedFrom.kind,
+        stopIndices: resolvedFrom.stopIndices,
       },
       to: {
         label: resolvedTo.name,
@@ -473,6 +474,7 @@ export class GeminiAskService {
         lng: resolvedTo.lng,
         lat: resolvedTo.lat,
         kind: resolvedTo.kind,
+        stopIndices: resolvedTo.stopIndices,
       },
       timeMode,
       requestedSec,

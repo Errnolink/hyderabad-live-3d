@@ -33,26 +33,20 @@ const inClasses = (classes: string[]): ExpressionSpecification => [
   false,
 ];
 
-const rectPoly = (minLng: number, minLat: number, maxLng: number, maxLat: number) => ({
-  type: 'Polygon' as const,
-  coordinates: [[
-    [minLng, minLat],
-    [maxLng, minLat],
-    [maxLng, maxLat],
-    [minLng, maxLat],
-    [minLng, minLat],
-  ]],
-});
+// Exclude exact OpenFreeMap/OSM building extrusion IDs colliding with our custom Secretariat and Charminar 3D models.
+// Note: MapLibre `['within', polygon]` only evaluates Points/LineStrings, not fill-extrusion Polygons.
+const LANDMARK_EXCLUDED_BUILDING_IDS = [
+  194180133, // Telangana State Secretariat courtyard extrusion
+  5799393030, // Charminar upper tower
+  5799393142, // Charminar roof part
+  5799393102, // Charminar cornice part
+  2381861152, // Charminar main plinth
+  5771204142, // Adjacent SE annex inside Charminar roundabout
+];
 
-// Exclude generic extruded OSM blocks overlapping our custom Charminar, Secretariat, and Buddha statue models
-const LANDMARK_EXCLUSION_FILTER = [
+const LANDMARK_EXCLUSION_FILTER: ExpressionSpecification = [
   '!',
-  [
-    'any',
-    ['within', rectPoly(78.4670, 17.4092, 78.4706, 17.4121)], // Telangana State Secretariat
-    ['within', rectPoly(78.47435, 17.36132, 78.47486, 17.36186)], // Charminar
-    ['within', rectPoly(78.4744, 17.4150, 78.4756, 17.4161)], // Buddha Statue, Hussain Sagar
-  ],
+  ['in', ['id'], ['literal', LANDMARK_EXCLUDED_BUILDING_IDS]],
 ];
 
 const EMPTY_FC = { type: 'FeatureCollection' as const, features: [] };

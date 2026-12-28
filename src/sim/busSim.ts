@@ -838,17 +838,28 @@ export class BusSim {
   }
 
   /** Find a live bus reporting a matching route near a boarding stop (within maxDistM). */
-  findLiveBusNearStop(routeName: string, lng: number, lat: number, maxDistM = 1600): string | null {
+  findLiveBusNearStop(
+    routeName: string,
+    lng: number,
+    lat: number,
+    maxDistM = 1600,
+    routeId?: string
+  ): string | null {
     const target = routeName.trim().toLowerCase();
-    if (!target) return null;
+    const targetId = routeId?.trim();
+    if (!target && !targetId) return null;
     let bestId: string | null = null;
     let bestDist = maxDistM;
     for (const st of this.buses.values()) {
       const rec = st.record;
-      if (!rec.routeId || !this.meta) continue;
-      const r = this.meta.routes[rec.routeId];
-      const short = (r?.[0] || rec.routeId).trim().toLowerCase();
-      if (short !== target && !short.startsWith(target)) continue;
+      if (!rec.routeId) continue;
+      let matched = Boolean(targetId && rec.routeId === targetId);
+      if (!matched && target && this.meta) {
+        const r = this.meta.routes[rec.routeId];
+        const short = (r?.[0] || rec.routeId).trim().toLowerCase();
+        matched = short === target || short.startsWith(target);
+      }
+      if (!matched) continue;
       const dx = (st.displayLng - lng) * M_PER_DEG_LNG;
       const dy = (st.displayLat - lat) * M_PER_DEG_LAT;
       const d = Math.hypot(dx, dy);

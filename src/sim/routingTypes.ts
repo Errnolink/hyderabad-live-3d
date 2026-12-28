@@ -25,6 +25,7 @@ export interface RouteEndpoint {
   lng: number;
   lat: number;
   kind?: PlaceKind;
+  stopIndices?: number[];
 }
 
 export interface RouteStopRef {

@@ -418,27 +418,73 @@ function startServer(): void {
         return;
       }
       const timeMode = sp.get('timeMode') === 'arriveBy' ? 'arriveBy' : 'departAt';
-      const requestedSec = Number.isFinite(Number(sp.get('sec')))
-        ? Number(sp.get('sec'))
-        : 9 * 3600;
-      const dayOfWeek = Number.isFinite(Number(sp.get('day')))
-        ? ((Number(sp.get('day')) % 7) + 7) % 7
-        : 1;
+      const rawSec = sp.get('sec');
+      const requestedSec =
+        rawSec !== null && rawSec.trim() !== '' && Number.isFinite(Number(rawSec))
+          ? Number(rawSec)
+          : 9 * 3600;
+      const rawDay = sp.get('day');
+      const dayOfWeek =
+        rawDay !== null && rawDay.trim() !== '' && Number.isFinite(Number(rawDay))
+          ? ((Number(rawDay) % 7) + 7) % 7
+          : 1;
+      const rawPref = sp.get('preference');
+      const preference =
+        rawPref === 'fastest' ||
+        rawPref === 'fewest_changes' ||
+        rawPref === 'least_walking' ||
+        rawPref === 'balanced'
+          ? rawPref
+          : 'balanced';
+
+      const parseStops = (raw: string | null): number[] | undefined => {
+        if (!raw || !raw.trim()) return undefined;
+        const arr = raw
+          .split(',')
+          .map((s) => Number.parseInt(s.trim(), 10))
+          .filter((n) => Number.isInteger(n) && n >= 0);
+        return arr.length > 0 ? arr : undefined;
+      };
+      const approxDistM = (lng1: number, lat1: number, lng2: number, lat2: number) => {
+        const dx = (lng2 - lng1) * 111319.49 * Math.cos((17.4 * Math.PI) / 180);
+        const dy = (lat2 - lat1) * 110675;
+        return Math.hypot(dx, dy);
+      };
+      const fromName = sp.get('fromName') || 'Origin';
+      const toName = sp.get('toName') || 'Destination';
+      let fromStops = parseStops(sp.get('fromStops'));
+      let toStops = parseStops(sp.get('toStops'));
+      if (!fromStops && sp.get('fromName')) {
+        const hit = places.resolveBest(fromName);
+        if (hit?.stopIndices && hit.stopIndices.length > 1 && approxDistM(fromLng, fromLat, hit.lng, hit.lat) <= 2600) {
+          fromStops = hit.stopIndices;
+        }
+      }
+      if (!toStops && sp.get('toName')) {
+        const hit = places.resolveBest(toName);
+        if (hit?.stopIndices && hit.stopIndices.length > 1 && approxDistM(toLng, toLat, hit.lng, hit.lat) <= 2600) {
+          toStops = hit.stopIndices;
+        }
+      }
+
       try {
         const result = router.findRoutes({
           from: {
-            label: sp.get('fromName') || 'Origin',
+            label: fromName,
             lng: fromLng,
             lat: fromLat,
+            stopIndices: fromStops,
           },
           to: {
-            label: sp.get('toName') || 'Destination',
+            label: toName,
             lng: toLng,
             lat: toLat,
+            stopIndices: toStops,
           },
           timeMode,
           requestedSec,
           dayOfWeek,
+          preference,
         });
         sendJson(req, res, 200, result, true);
       } catch (err) {
